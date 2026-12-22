@@ -8,8 +8,9 @@
 //   < GET 1 RX_RF_LVL >      -> < REP 1 RX_RF_LVL 080 >        ULX-D/QLX-D: dBm = valor − 128 (verificado con un ULXD4D firmware 2.9 y
 //                                                                 petacas ULXD1, 22-12-2026: sin petaca 020–024 = −108…−104 dBm,
 //                                                                 el ruido de fondo; con petaca cerca, 079–082 = −49…−46 dBm)
-//   < GET 1 RSSI 1 >         -> < REP 1 RSSI 1 080 >           Axient Digital, por antena: dBm = valor − 120 (AD4D, 22-12-2026: sin petaca
-//                                                              005 = −115 dBm, el ruido de fondo; con petaca, sin verificar)
+//   < GET 1 RSSI 1 >         -> < REP 1 RSSI 1 080 >           Axient Digital, por antena: dBm = valor − 124 (calibrado con un AD4D y petacas
+//                                                              ADX1 contra Wireless Workbench 6.15, 22-12-2026: con −120 la app marcaba 4 dB
+//                                                              más que Workbench en los dos canales, con −81 y −76 dBm)
 //   Axient Digital no entiende BATT_BARS, BATT_RUN_TIME ni RX_RF_LVL (verificado con un AD4D): la batería es
 //   < GET 1 TX_BATT_BARS >   -> < REP 1 TX_BATT_BARS 255 >     y   < GET 1 TX_BATT_MINS > -> < REP 1 TX_BATT_MINS 65535 >  (mismas escalas)
 // Un modelo que no conozca un comando contesta con un error que se ignora.
@@ -64,7 +65,7 @@ class ShureStatusReceiver extends ShureReceiver {
     else if (key === 'RX_RF_LVL' && Number.isFinite(num)) put('rf', num - 128);
     else if (key === 'RSSI') { // "1 080": antena y valor; se muestra la mejor antena
       const [ant, val] = rest.split(/\s+/).map((x) => parseInt(x, 10));
-      if (Number.isFinite(ant) && Number.isFinite(val)) { s.rssi[ant] = val - 120; put('rf', Math.max(...Object.values(s.rssi))); }
+      if (Number.isFinite(ant) && Number.isFinite(val)) { s.rssi[ant] = val - 124; put('rf', Math.max(...Object.values(s.rssi))); }
     }
     if (changed) this.emit('wstat', { ch, ...s });
   }
