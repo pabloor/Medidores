@@ -8,7 +8,10 @@
 //   < GET 1 RX_RF_LVL >      -> < REP 1 RX_RF_LVL 080 >        ULX-D/QLX-D: dBm = valor − 128 (verificado con un ULXD4D firmware 2.9 y
 //                                                                 petacas ULXD1, 22-12-2026: sin petaca 020–024 = −108…−104 dBm,
 //                                                                 el ruido de fondo; con petaca cerca, 079–082 = −49…−46 dBm)
-//   < GET 1 RSSI 1 >         -> < REP 1 RSSI 1 080 >           Axient Digital, por antena: dBm = valor − 120 (SIN VERIFICAR)
+//   < GET 1 RSSI 1 >         -> < REP 1 RSSI 1 080 >           Axient Digital, por antena: dBm = valor − 120 (AD4D, 22-12-2026: sin petaca
+//                                                              005 = −115 dBm, el ruido de fondo; con petaca, sin verificar)
+//   Axient Digital no entiende BATT_BARS, BATT_RUN_TIME ni RX_RF_LVL (verificado con un AD4D): la batería es
+//   < GET 1 TX_BATT_BARS >   -> < REP 1 TX_BATT_BARS 255 >     y   < GET 1 TX_BATT_MINS > -> < REP 1 TX_BATT_MINS 65535 >  (mismas escalas)
 // Un modelo que no conozca un comando contesta con un error que se ignora.
 const { ShureReceiver } = require('./shure');
 
@@ -23,7 +26,8 @@ class ShureStatusReceiver extends ShureReceiver {
   ask() {
     super.ask();
     for (const ch of Object.keys(this.map)) {
-      for (const key of ['BATT_BARS', 'BATT_RUN_TIME', 'CHAN_NAME', 'RX_RF_LVL']) this.send(`GET ${ch} ${key}`);
+      // ULX-D/QLX-D: BATT_BARS, BATT_RUN_TIME, RX_RF_LVL · Axient Digital: TX_BATT_BARS, TX_BATT_MINS, RSSI (lo que no entiende cada uno da error)
+      for (const key of ['BATT_BARS', 'BATT_RUN_TIME', 'TX_BATT_BARS', 'TX_BATT_MINS', 'CHAN_NAME', 'RX_RF_LVL']) this.send(`GET ${ch} ${key}`);
       this.send(`GET ${ch} RSSI 1`); this.send(`GET ${ch} RSSI 2`);
     }
   }
@@ -37,8 +41,8 @@ class ShureStatusReceiver extends ShureReceiver {
     const num = parseInt(rest, 10);
     let changed = false;
     const put = (k, v) => { if (s[k] !== v) { s[k] = v; changed = true; } };
-    if (key === 'BATT_BARS' && Number.isFinite(num)) put('bars', num === UNKNOWN_BARS || num > 5 ? null : num);
-    else if (key === 'BATT_RUN_TIME' && Number.isFinite(num)) put('mins', num >= 65534 ? null : num);
+    if ((key === 'BATT_BARS' || key === 'TX_BATT_BARS') && Number.isFinite(num)) put('bars', num === UNKNOWN_BARS || num > 5 ? null : num);
+    else if ((key === 'BATT_RUN_TIME' || key === 'TX_BATT_MINS') && Number.isFinite(num)) put('mins', num >= 65534 ? null : num);
     else if (key === 'CHAN_NAME') put('name', rest.replace(/^\{|\}$/g, '').trim());
     else if (key === 'RX_RF_LVL' && Number.isFinite(num)) put('rf', num - 128);
     else if (key === 'RSSI') { // "1 080": antena y valor; se muestra la mejor antena
