@@ -21,7 +21,23 @@ class ShureStatusReceiver extends ShureReceiver {
   constructor(ip, map, nic) {
     super(ip, map, nic);
     this.stat = {}; // canal del receptor -> { name, bars, mins, rf }
+    this.lastRx = 0;
   }
+
+  // Con el cable de red quitado, la conexión TCP no se corta sola en minutos (se sigue escribiendo cada 10 s y el
+  // sistema lo guarda para reenviar): el receptor parecía conectado y con los últimos valores. Si en 25 s (dos
+  // consultas) no contesta nada, se corta la conexión: se da por desconectado (aviso) y se vuelve a intentar.
+  // Comprobado con un ULXD4D quitando el cable (22-12-2026).
+  start() {
+    super.start();
+    this.dog = setInterval(() => {
+      if (this.online && this.sock && Date.now() - this.lastRx > 25000) this.sock.destroy();
+    }, 5000);
+  }
+
+  stop() { clearInterval(this.dog); super.stop(); }
+
+  setOnline(v) { if (v) this.lastRx = Date.now(); super.setOnline(v); }
 
   ask() {
     super.ask();
@@ -33,6 +49,7 @@ class ShureStatusReceiver extends ShureReceiver {
   }
 
   onMessage(msg) {
+    this.lastRx = Date.now();
     super.onMessage(msg);
     const m = /^(?:REP|REPORT)\s+(\d)\s+([A-Z_]+)\s+(.*)$/.exec(msg.trim());
     if (!m || !(m[1] in this.map)) return;

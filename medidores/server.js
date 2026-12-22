@@ -257,6 +257,7 @@ function setAlertPrefs(v) {
   for (const [k, [mn, mx]] of Object.entries(ALERT_LIMITS)) { const n = Number(v && v[k]); if (Number.isFinite(n)) out[k] = Math.min(mx, Math.max(mn, Math.round(n))); }
   if (v && Array.isArray(v.watch)) out.watch = validKeys(v.watch);
   prefs.alerts = out; savePrefs();
+  for (const w of wireless.values()) if (w.online) wlCheck(w); // con los umbrales nuevos, sin esperar a que cambie algún valor
 }
 let alerts = [], alertSeq = 0;
 const alertLast = new Map(); // "tipo|qué" -> último aviso
