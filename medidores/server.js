@@ -13,6 +13,7 @@ const { execFileSync } = require('child_process');
 const crypto = require('crypto');
 const { createDriver } = require('./drivers');
 const { ShureStatusReceiver } = require('./drivers/shure-estado');
+const { ShureTransmitter, readTransmitter, discover: shureAnnounces } = require('./drivers/shure-emisor');
 
 const args = {};
 process.argv.slice(2).forEach((a, i, all) => {
@@ -328,7 +329,7 @@ function profileLoad(name) {
   if (!pr) return false;
   const d = pr.data;
   const sh = sanitizeShure(d.shure || []); if (sh) { shureList = sh; try { fs.writeFileSync(SHURE_FILE, JSON.stringify(sh, null, 2)); } catch {} startShure(); }
-  const ie = sanitizeIem(d.iem || []); if (ie) { iemList = ie; try { fs.writeFileSync(IEM_FILE, JSON.stringify(ie, null, 2)); } catch {} broadcast(iemMsg()); }
+  const ie = sanitizeIem(d.iem || []); if (ie) { iemList = ie; try { fs.writeFileSync(IEM_FILE, JSON.stringify(ie, null, 2)); } catch {} syncIemTx(); broadcast(iemMsg()); }
   if (d.lc) setLcPrefs(d.lc);
   if (d.alerts) setAlertPrefs(d.alerts);
   if (d.lcCfg) { prefs.lcCfg = d.lcCfg; savePrefs(); linkBroadcast({ type: 'lc-preset', cfg: d.lcCfg }); }
@@ -340,9 +341,10 @@ function profileLoad(name) {
 }
 
 // --- Emisores de IEM Shure (PSM 1000 P10T, Axient Digital PSM ADTD/ADTQ): qué bus de la mesa llega a cada canal del emisor.
-// EN PREPARACIÓN: todavía no se conecta con los emisores (falta confirmar su protocolo con equipos reales; ver
-// tools/shure-pruebas). Se guardan en iem.json y el line check los muestra: con una mesa real, "sin comprobar";
-// con el simulador (SIM_LINECHECK), el driver simula lo que recibiría cada emisor (iemInput).
+// Se guardan en iem.json y el servidor se conecta a cada uno (drivers/shure-emisor.js: PSM 1000 verificado; Axient Digital
+// PSM sin verificar) para saber qué nivel le llega por cada entrada: el line check comprueba así que el bus llega al emisor.
+// Sin conexión con el emisor, ese paso queda "sin comprobar". Con el simulador (SIM_LINECHECK), el driver simula lo que
+// recibiría cada emisor (iemInput).
 // Cada canal de emisor tiene entrada estéreo y puede llevar una mezcla mono, una estéreo o, en Axient Digital PSM, dos mono
 // independientes (ADTD: 2 estéreo o 4 mono · ADTQ: 4 estéreo u 8 mono):
 //   map[canal] = "bus:0"                              mezcla mono (el mismo bus a L y R)
@@ -399,17 +401,46 @@ function iemLabel(keys) {
   if (es.length === 2 && es[0].ip === es[1].ip && es[0].ch === es[1].ch && es[0].side && es[1].side && !es[0].dual) return `${es[0].model} ${es[0].ip} · ${es[0].ch} L+R`;
   return [...new Set(es.map((e) => e.label))].join(' + ');
 }
-// Nivel que recibe el emisor en la entrada de esa tira (dB), o null si no se sabe (aún no hay comunicación con emisores reales)
-const iemInput = (key) => (driver && typeof driver.iemInput === 'function' ? driver.iemInput(key, iemByKey().get(key)) : null);
+// Conexión con cada emisor guardado (ip -> ShureTransmitter). Se rehace al cambiar la lista.
+const iemTx = new Map();
+const shureSeen = new Map(); // ip -> modelo, de los anuncios de la última búsqueda (el P10T no dice su modelo por TCP)
+function syncIemTx() {
+  const want = new Map(iemList.map((e) => [e.ip, e]));
+  for (const [ip, tx] of iemTx) if (!want.has(ip) || tx.model !== want.get(ip).model) { tx.stop(); iemTx.delete(ip); }
+  for (const [ip, e] of want) {
+    if (iemTx.has(ip)) continue;
+    const tx = new ShureTransmitter(ip, e.model, IEM_MODELS[e.model] || 2);
+    tx.on('status', (on) => { console.log(`[iem] ${e.model} ${ip} ${on ? 'conectado' : 'sin conexión'}`); broadcast(iemMsg()); });
+    iemTx.set(ip, tx.start());
+  }
+}
+const simIem = () => !!(driver && typeof driver.iemInput === 'function' && process.env.SIM_LINECHECK);
+// Nivel que recibe el emisor en la entrada de esa tira (dB), o null si no se sabe (sin conexión con el emisor)
+const iemInput = (key) => {
+  const e = iemByKey().get(key);
+  if (!e) return null;
+  const tx = iemTx.get(e.ip);
+  if (tx && tx.online) return tx.level(e.ch, e.side) ?? -90;
+  return simIem() ? driver.iemInput(key, e) : null;
+};
+// ¿Se sabe lo que le llega al emisor de esa tira? (conectado, o simulado)
+const iemLiveKey = (key) => { const e = iemByKey().get(key), tx = e && iemTx.get(e.ip); return !!(tx && tx.online) || simIem(); };
 // Configuración que dice el propio emisor: { model, channels: [{ ch, mode: 'mono'|'stereo'|'dual', name }] }, o null si no
-// se sabe. Hoy solo la da el simulador; el driver de emisores reales la leerá por red (modelo, canales, modo y nombres).
-const iemDetect = (ip) => (driver && typeof driver.iemDetect === 'function' ? driver.iemDetect(ip) : null);
-const iemLive = () => !!(driver && typeof driver.iemInput === 'function' && process.env.SIM_LINECHECK); // hoy solo el simulador
-const iemMsg = () => ({ type: 'iem', list: iemList, models: IEM_MODELS, dual: IEM_DUAL, live: iemLive() });
+// contesta. Con el simulador la inventa; si no, se lee del emisor (con su conexión, si ya la hay).
+async function iemDetect(ip) {
+  const sim = driver && typeof driver.iemDetect === 'function' ? driver.iemDetect(ip) : null;
+  if (sim) return sim;
+  const saved = iemList.find((e) => e.ip === ip), model = (saved && saved.model) || shureSeen.get(ip) || 'P10T';
+  const tx = iemTx.get(ip);
+  if (tx && tx.online && tx.model === model) return tx.detected();
+  return readTransmitter(ip, model, IEM_MODELS[model] || 2);
+}
+const iemMsg = () => ({ type: 'iem', list: iemList, models: IEM_MODELS, dual: IEM_DUAL, live: simIem(),
+  online: Object.fromEntries([...iemTx].map(([ip, tx]) => [ip, tx.online])) });
 
 // --- Búsqueda de equipos Shure en la red de un adaptador. Dos métodos:
-//   1. Descubrimiento de Shure (el que usa Wireless Workbench: los equipos se anuncian en la red). PENDIENTE: hay que ver
-//      cómo se anuncian el P10T y el ADTQ con tools/shure-pruebas/escuchar-descubrimiento.js y escribir shureDiscover().
+//   1. Descubrimiento de Shure (el que usa Wireless Workbench: los equipos se anuncian en la red; verificado con P10T,
+//      AD4D y ULXD4D). Es el único que encuentra el P10T: no contesta a GET MODEL.
 //   2. Recorrer la red: se pregunta el modelo a cada dirección por el puerto de control (TCP 2202). Es el respaldo si el
 //      descubrimiento no está o no encuentra nada. En redes grandes (p. ej. 169.254.x.x de Dante) se recorren solo las 254
 //      direcciones vecinas a la del Mac.
@@ -444,10 +475,12 @@ function nicHosts(nic) {
   for (let n = 1; n < size - 1; n++) { const h = (net0 + n) >>> 0; if (h !== ip) out.push(toS(h)); }
   return { address: a.address, hosts: out };
 }
-// Método 1, por hacer: escuchar (y si hace falta, pedir) los anuncios de los equipos Shure en la red del adaptador y
-// devolver [{ ip, model, name }]. Mientras devuelva null, se usa el método 2.
+// Método 1: los anuncios de los equipos Shure en la red del adaptador (multicast 239.255.254.253:8427, cada ~4 s).
+// [{ ip, model, name }], o null si no se oye ninguno (entonces se usa el método 2).
 async function shureDiscover(nic, address) {
-  return null;
+  const list = await shureAnnounces(address);
+  for (const d of list) shureSeen.set(d.ip, d.model);
+  return list.length ? list : null;
 }
 async function shureScan(nic) {
   const r = nicHosts(nic);
@@ -940,7 +973,7 @@ function lcGuided(now) {
   // (todavía no hay comunicación con emisores reales) se da por bueno con la mesa y el emisor queda "sin comprobar".
   const iemMap = iemByKey(), ems = st.keys.filter((k) => iemMap.has(k));
   let iemOk = true;
-  if (ems.length && !iemLive()) st.iem = 'unchecked';
+  if (ems.length && !ems.every(iemLiveKey)) st.iem = 'unchecked';
   else if (ems.length && consoleOk && st.state !== 'ok') {
     const got = ems.every((k) => (iemInput(k) ?? -90) >= P.signal);
     st.iemHits = got ? st.iemHits + 1 : 0;
@@ -1012,7 +1045,7 @@ function lcRows(src = lc) {
         const m = iemByKey(), k = s.keys.find((x) => m.has(x));
         if (!k) return null;
         const to = s.iemTo && m.get(s.iemTo);
-        return { label: iemLabel(s.keys), state: s.iem || (iemLive() ? 'pending' : 'unchecked'), to: to ? `${to.label} (${lcLabel(s.iemTo)})` : '',
+        return { label: iemLabel(s.keys), state: s.iem || (s.keys.filter((x) => m.has(x)).every(iemLiveKey) ? 'pending' : 'unchecked'), to: to ? `${to.label} (${lcLabel(s.iemTo)})` : '',
           missing: (s.iemMissing || []).map(lcLabel).join(', ') };
       })(),
     }));
@@ -1263,14 +1296,15 @@ wss.on('connection', (ws, req) => {
     }
     if (msg.type === 'iem-detect') { // leer del emisor su modelo, canales, modo y nombres
       const ip = String(msg.ip || '').trim();
-      return ws.send(JSON.stringify({ type: 'iem-detect', ip, info: net.isIPv4(ip) ? iemDetect(ip) : null }));
+      return (net.isIPv4(ip) ? iemDetect(ip).catch(() => null) : Promise.resolve(null))
+        .then((info) => ws.readyState === 1 && ws.send(JSON.stringify({ type: 'iem-detect', ip, info })));
     }
     if (msg.type === 'iem-set') { // emisores de IEM: qué bus llega a cada canal
       const list = sanitizeIem(msg.list);
       if (!list) return ws.send(JSON.stringify({ type: 'shure-error', error: 'Revisa la IP del emisor.', key: 'err.shureIp' }));
       iemList = list;
       try { fs.writeFileSync(IEM_FILE, JSON.stringify(list, null, 2)); } catch (e) { console.error('No se pudo guardar iem.json:', e.message); }
-      broadcast(iemMsg()); return lcSend();
+      syncIemTx(); broadcast(iemMsg()); return lcSend();
     }
     if (msg.type === 'history-get') {
       const keys = validKeys(msg.keys);
@@ -1370,8 +1404,9 @@ server.listen(PORT, '0.0.0.0', () => {
   console.log('');
   startDriver(loadConfig());
   startShure();
+  syncIemTx();
 });
 
-const quit = () => { if (driver) driver.stop(); receivers.forEach((r) => r.stop()); process.exit(0); };
+const quit = () => { if (driver) driver.stop(); receivers.forEach((r) => r.stop()); iemTx.forEach((tx) => tx.stop()); setTimeout(() => process.exit(0), iemTx.size ? 300 : 0); }; // los emisores dejan la medición apagada
 process.on('SIGINT', quit);
 process.on('SIGTERM', quit);

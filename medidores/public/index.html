@@ -1959,7 +1959,7 @@
       const maps = Object.entries(e.map).map(([ch, v]) => (e.names && e.names[ch] ? `${e.names[ch]}: ` : '') + (typeof v === 'string' ? `${ch}←${label(v)}`
         : v.dual ? [v.l && `${ch}A←${label(v.l)}`, v.r && `${ch}B←${label(v.r)}`].filter(Boolean).join(', ') : `${ch}←${label(v.l)} + ${label(v.r)}`)).join(', ');
       const todo = iemUnassigned(e); // canales que el emisor dice tener y aún no tienen bus
-      li.innerHTML = `<span class="iemtxt"><b>${esc(e.model)} ${esc(e.ip)}</b> <i class="tag">${esc(t(iemState.live ? 'iem.sim' : 'iem.preview'))}</i>`
+      li.innerHTML = `<span class="iemtxt"><b>${esc(e.model)} ${esc(e.ip)}</b> ${iemTag(e)}`
         + (todo ? ` <i class="tag todo">${esc(t('iem.unassigned', { n: todo }))}</i>` : '') + `<small>${esc(maps || t('iem.noBuses'))}</small></span>`
         + `<button class="edit">${t('iem.edit')}</button><button class="del">${t('sh.remove')}</button>`;
       li.querySelector('.edit').onclick = () => iemOpen(e.ip);
@@ -1975,6 +1975,9 @@
     iemListSeen = true;
     iemFormMode();
   }
+  // Estado de la conexión con el emisor: conectado (se comprueba en el line check), sin conexión o simulado
+  const iemTag = (e) => { const on = (iemState.online || {})[e.ip];
+    return on ? `<i class="tag">${esc(t('iem.online'))}</i>` : iemState.live ? `<i class="tag">${esc(t('iem.sim'))}</i>` : `<i class="tag todo">${esc(t('iem.offline'))}</i>`; };
   function onIem(m) { iemState = { ...iemState, ...m }; $('iemErr').textContent = ''; fillIemSelects(); renderIemList(); renderIemFound(); }
   $('iemModel').onchange = fillIemSelects;
   $('openSettings').addEventListener('click', () => { fillIemSelects(); renderIemList(); }); // los buses pueden haber cambiado de nombre
