@@ -12,7 +12,10 @@
 //   - Rutas de medidor que anuncia la mesa por canal (consultando post_meter/?): Channel_Input/pre_meter y post_meter,
 //     fader_meter, Output/meter y Dynamics/input_meter (left/right; estas tres dan lo mismo que post_meter),
 //     EQ/GR_meter_1…4 y Dynamics/GR_meter_1…4 (reducción de ganancia), Output/meter2, meter4, meter/centre, SL, SR, LFE.
-//   Reducción del compresor: se pide Dynamics/GR_meter_1 de cada entrada (las _2…_4 serían las bandas del multibanda). SIN VERIFICAR
+//   Reducción del compresor: se pide Dynamics/GR_meter_1 de cada entrada (las _2…_4 serían las bandas del multibanda).
+//   Verificado con una SD7 Quantum (22-12-2026, tono a −18 y ratio 3): la mitad baja del valor es la reducción en dB, en
+//   pasos de 2 dB (umbral −20 → 2, −23 → 4, −26 → 6, −30 → 8). La mesa la sigue mandando con el compresor apagado
+//   (Dynamics/comp_in = 0), así que solo se enseña con comp_in = 1.
 //   con la mesa: se supone el mismo formato (mitad baja = dB de reducción; 126 = sin dato). La puerta no anuncia medidor propio.
 //
 // ENVÍOS A AUXILIARES (mezcla por músico) y SNAPSHOT ACTUAL. SIN VERIFICAR con una mesa (no hay documentación pública):
@@ -86,7 +89,7 @@ class DiGiCo extends EventEmitter {
     this.ctlReady = false;
     this.pendSets = new Map();
     this.chVals = new Map(); // parámetro -> Map(canal -> { v, tags, t, n }): último valor que la mesa ha enviado de cada canal
-    this.grComp = []; this.grBase = -1; // reducción del compresor de cada entrada (dB) e id del primer medidor de reducción
+    this.grComp = []; this.compIn = []; this.compAsk = 0; this.grBase = -1; // reducción del compresor de cada entrada (dB) e id del primer medidor de reducción
     this.sends = [];       // envíos a auxiliares: sends[aux][canal] = { level, on } (se piden al abrir una mezcla)
     this.scene = null;     // snapshot actual: { num, name }
     this.snapIdx = null; this.snapNames = []; this.snapCount = null; this.session = ''; this.snapAsk = 0;
@@ -124,7 +127,7 @@ class DiGiCo extends EventEmitter {
     // último nivel para que la interfaz no lo dé por perdido (cae a -90 si pasa 1,5 s sin datos); si la mesa no contesta, se deja de repetir.
     this.timers.push(setInterval(() => { if (this.count && this.meterSeen && Date.now() - this.lastAny < 10000) this.emitLevels(); }, 250));
     this.timers.push(setInterval(() => { if (this.count && this.meterSeen && Date.now() - this.lastAny < 10000) this.pollTop(); }, 100));
-    this.timers.push(setInterval(() => { if (this.sock && this.count) { this.send('/Console/Name/?'); this.send('/Snapshots/Current_Snapshot/?'); if (this.snapAsk++ % 12 === 0) this.askSnapNames(); } }, 2500)); // aviso de vida: la mesa contesta aunque nadie toque nada
+    this.timers.push(setInterval(() => { if (this.sock && this.count) { this.send('/Console/Name/?'); this.send('/Snapshots/Current_Snapshot/?'); if (this.snapAsk++ % 12 === 0) this.askSnapNames(); this.askCompIn(); } }, 2500)); // aviso de vida: la mesa contesta aunque nadie toque nada
     this.timers.push(setInterval(() => { if (this.grDirty) { this.grDirty = false; this.emit('gr', { comp: this.grComp.slice(0, this.count), gate: [] }); } }, 100));
   }
 
@@ -294,6 +297,12 @@ class DiGiCo extends EventEmitter {
     if (this.ctlReady) this.emit('param', { g: 'ch', i, key: 'gain', value: val });
   }
 
+  // Compresor activado o no (Dynamics/comp_in) de las entradas: la mitad en cada vuelta (todas cada 5 s), además de los
+  // cambios que manda la mesa por su cuenta.
+  askCompIn() {
+    const n = this.count, half = Math.ceil(n / 2), from = (this.compAsk++ % 2) * half;
+    for (let i = from; i < Math.min(n, from + half); i++) this.send(`${this.stripBase('ch', i)}/Dynamics/comp_in/?`);
+  }
   askSnapNames() { this.namesAt = Date.now(); this.send('/Snapshots/Count/?'); this.send('/Snapshots/Names/?'); this.send('/Console/Session/Filename/?'); }
   // Escena que se enseña: número y nombre del snapshot cargado, como en la mesa (100 → «1», 150 → «1.5»);
   // sin snapshots, el nombre de la sesión.
@@ -572,6 +581,12 @@ class DiGiCo extends EventEmitter {
       this.layoutTimer = setTimeout(() => this.emitLayout(), 300);
       return;
     }
+    const ci = /^\/Input_Channels\/(\d+)\/Dynamics\/comp_in$/.exec(m.address);
+    if (ci && typeof m.args[0] === 'number') {
+      const i = Number(ci[1]) - 1, on = m.args[0] >= 0.5;
+      if (this.compIn[i] !== on) { this.compIn[i] = on; this.grComp[i] = on && this.grRaw ? this.grRaw[i] || 0 : 0; this.grDirty = true; }
+      return;
+    }
     const tm = /^\/Input_Channels\/(\d+)\/Channel_Input\/trim$/.exec(m.address);
     if (tm && typeof m.args[0] === 'number') { this.trims[Number(tm[1]) - 1] = m.args[0]; return; }
     const nm = m.address.match(/^\/Input_Channels\/(\d+)\/Channel_Input\/name$/);
@@ -610,7 +625,9 @@ class DiGiCo extends EventEmitter {
       if (this.series && id === this.series.id) this.series.rows.push([Date.now() - this.series.t0, hi, lo, v]);
       const m = this.meterMode === 'mix' ? (hi + lo) / 2 : this.meterMode === 'peak' ? hi : this.meterMode === 'max' ? Math.min(hi, lo) : lo;
       if (this.grBase >= 0 && id >= this.grBase && id < this.grBase + this.count) { // reducción de ganancia del compresor
-        this.grComp[id - this.grBase] = lo >= 100 ? 0 : lo;
+        const i = id - this.grBase;
+        this.grRaw = this.grRaw || []; this.grRaw[i] = lo >= 100 ? 0 : lo;
+        this.grComp[i] = this.compIn[i] ? this.grRaw[i] : 0; // con el compresor apagado la mesa sigue midiendo: no cuenta
         this.grDirty = true;
         continue;
       }

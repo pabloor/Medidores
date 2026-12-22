@@ -33,6 +33,9 @@ sock.on('message', (b) => {
   // Snapshots como en una SD7 Quantum: Current_Snapshot es la posición desde 0; los nombres llegan con /Snapshots/Names/?.
   // NOSNAP=1: sesión sin snapshots (se enseña el nombre de la sesión). Cambia de snapshot cada 30 s.
   else if (m.address === '/Snapshots/Current_Snapshot/?') { if (!process.env.NOSNAP) reply('/Snapshots/Current_Snapshot', [Math.floor(Date.now() / 30000) % 4]); }
+  // Compresor activado (Dynamics/comp_in) en los canales 1-4, los que tienen reducción; la SD7 real manda la reducción
+  // aunque esté apagado, así que el driver solo la enseña con comp_in = 1.
+  else if (/^\/Input_Channels\/\d+\/Dynamics\/comp_in\/\?$/.test(m.address)) reply(m.address.slice(0, -2), [osc.float(Number(m.address.split('/')[2]) <= 4 ? 1 : 0)]);
   else if (m.address === '/Snapshots/Count/?') reply('/Snapshots/count', [process.env.NOSNAP ? 0 : 4]);
   else if (m.address === '/Snapshots/Names/?') { if (!process.env.NOSNAP) ['Intro', 'Verso', 'Estribillo', 'Puente'].forEach((n, k) => reply('/Snapshots/name', [k, (k + 1) * 100, 0, n])); }
   else if (m.address === '/Console/Session/Filename/?') reply('/Console/Session/Filename', ['bolo prueba.ses']);
