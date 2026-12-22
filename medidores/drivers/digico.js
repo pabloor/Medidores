@@ -17,7 +17,9 @@
 //
 // ENVÍOS A AUXILIARES (mezcla por músico) y SNAPSHOT ACTUAL. SIN VERIFICAR con una mesa (no hay documentación pública):
 //   /Input_Channels/N/Aux_Send/M/send_level   float dB (-150 = −∞)      /Input_Channels/N/Aux_Send/M/send_on   float 0/1
-//   /Snapshots/Current_Snapshot               número (y quizá nombre) del snapshot cargado
+//   /Snapshots/Current_Snapshot               posición (desde 0) del snapshot cargado      (verificado en una SD7 Quantum)
+//   /Snapshots/Names/?  → /Snapshots/name [posición, número×100, ?, nombre] por cada snapshot;  /Snapshots/Count/? → /Snapshots/count [n]
+//   /Console/Session/Filename                 nombre del archivo de sesión («prueba meds.ses»): se enseña si no hay snapshots
 //   Compruébalo con tools/digico-pruebas/listar-rutas.js; si las rutas son otras, basta con cambiarlas aquí.
 //
 // Protocolo anterior (suposición de la comunidad, que no funciona en una Quantum):
@@ -43,6 +45,10 @@ class DiGiCo extends EventEmitter {
     this.fallbackCount = Number(opts.channels || 48);
     this.nic = typeof opts.nic === 'string' && /^[A-Za-z0-9_.:-]{1,16}$/.test(opts.nic) ? opts.nic : ''; // adaptador de red del ordenador (vacío = automático)
     this.scale = opts['digico-scale'] || 'auto';            // auto | linear | db | pos
+    // Qué mueve el control de ganancia de las entradas: previo (analog_gain), trim digital, o auto (por canal: trim si la
+    // entrada no tiene previo). Las entradas Dante, MADI, AES… contestan a analog_gain con 0 aunque no hagan nada con él.
+    this.gainMode = ['previo', 'trim'].includes(opts['digico-gain']) ? opts['digico-gain'] : 'auto';
+    this.chIn = [];         // por entrada: { ag: analog_gain, tr: trim, ph: phantom }
     this.sniff = !!opts.sniff;
     this.count = 0;
     this.names = {};
@@ -83,6 +89,7 @@ class DiGiCo extends EventEmitter {
     this.grComp = []; this.grBase = -1; // reducción del compresor de cada entrada (dB) e id del primer medidor de reducción
     this.sends = [];       // envíos a auxiliares: sends[aux][canal] = { level, on } (se piden al abrir una mezcla)
     this.scene = null;     // snapshot actual: { num, name }
+    this.snapIdx = null; this.snapNames = []; this.snapCount = null; this.session = ''; this.snapAsk = 0;
   }
 
   start() {
@@ -117,7 +124,7 @@ class DiGiCo extends EventEmitter {
     // último nivel para que la interfaz no lo dé por perdido (cae a -90 si pasa 1,5 s sin datos); si la mesa no contesta, se deja de repetir.
     this.timers.push(setInterval(() => { if (this.count && this.meterSeen && Date.now() - this.lastAny < 10000) this.emitLevels(); }, 250));
     this.timers.push(setInterval(() => { if (this.count && this.meterSeen && Date.now() - this.lastAny < 10000) this.pollTop(); }, 100));
-    this.timers.push(setInterval(() => { if (this.sock && this.count) { this.send('/Console/Name/?'); this.send('/Snapshots/Current_Snapshot/?'); } }, 2500)); // aviso de vida: la mesa contesta aunque nadie toque nada
+    this.timers.push(setInterval(() => { if (this.sock && this.count) { this.send('/Console/Name/?'); this.send('/Snapshots/Current_Snapshot/?'); if (this.snapAsk++ % 12 === 0) this.askSnapNames(); } }, 2500)); // aviso de vida: la mesa contesta aunque nadie toque nada
     this.timers.push(setInterval(() => { if (this.grDirty) { this.grDirty = false; this.emit('gr', { comp: this.grComp.slice(0, this.count), gate: [] }); } }, 100));
   }
 
@@ -239,7 +246,7 @@ class DiGiCo extends EventEmitter {
         setTimeout(() => {
           this.send(`${base}/fader/?`);
           this.send(`${base}/mute/?`);
-          if (g === 'ch') this.send(`${base}/Channel_Input/analog_gain/?`);
+          if (g === 'ch') { this.send(`${base}/Channel_Input/analog_gain/?`); this.send(`${base}/Channel_Input/trim/?`); this.send(`${base}/Channel_Input/phantom/?`); }
           if (g === 'vca') this.send(`${base}/name/?`);
         }, 150 + (slot++) * 15);
       }
@@ -249,15 +256,63 @@ class DiGiCo extends EventEmitter {
   }
 
   encodeControl() {
-    const map = (arr) => arr.map((c) => ({ fader: c.fader, on: c.on, gain: c.gain, link: 0, stereo: false, pair: -1 }));
+    const map = (arr) => arr.map((c) => ({ fader: c.fader, on: c.on, gain: c.gain, link: 0, stereo: false, pair: -1,
+      ...(c.kind === 'trim' ? { gainKind: 'trim', gainMin: -40, gainMax: 40 } : {}) }));
     // Los VCA llevan su número y nombre en la propia tira (no tienen medidor ni están en el layout de medidores).
     const vca = this.cs.vca.map((c, i) => ({ fader: c.fader, on: c.on, gain: null, link: 0, stereo: false, pair: -1, num: `V${i + 1}`, name: this.vcaNames[i + 1] || '' }));
     return { caps: { gain: { min: -20, max: 60, step: 0.5 }, faderMax: 10, mainNames: ['Stereo'], vcaName: 'VCA', muteButton: true, sends: this.out.aux > 0, sendBuses: this.out.aux }, ch: map(this.cs.ch), main: [], bus: map(this.cs.bus), mtx: map(this.cs.mtx), vca };
   }
 
+  // Qué ganancia usa la entrada i: 'trim' si el ajuste lo fuerza, o en auto si la entrada parece digital (por el nombre
+  // del socket, p. ej. «4:Dante 1») o tiene el previo a 0 y sin phantom (lo que contestan las entradas sin previo).
+  gainKindOf(i) {
+    if (this.gainMode !== 'auto') return this.gainMode === 'trim' ? 'trim' : 'pre';
+    const x = this.chIn[i] || {};
+    if (/dante|madi|aes|opto|waves|soundgrid|fib(re|er)|digital|usb|mgb|dmi|\bub\b/i.test(this.names[i + 1] || '')) return 'trim';
+    if (x.ag == null) return 'pre';
+    return x.ag === 0 && !x.ph ? 'trim' : 'pre';
+  }
+  // Recalcula la ganancia que se enseña en la entrada i a partir del previo, el trim y la phantom que han llegado.
+  chGainUpdate(i, key, v) {
+    const x = (this.chIn[i] = this.chIn[i] || { ag: null, tr: null, ph: null });
+    x[key] = v;
+    const c = this.cs && this.cs.ch[i];
+    if (!c) return;
+    const kind = this.gainKindOf(i), raw = kind === 'trim' ? x.tr : x.ag;
+    const val = raw == null ? null : Math.round(raw * 10) / 10;
+    const kindChanged = c.kind !== kind;
+    c.kind = kind;
+    if (kindChanged && this.ctlReady) { // cambia el tipo de control: se vuelve a publicar todo (agrupado)
+      c.gain = val;
+      clearTimeout(this.kindTimer);
+    clearTimeout(this.sceneWait);
+      this.kindTimer = setTimeout(() => this.emit('control', this.encodeControl()), 300);
+      return;
+    }
+    if (c.gain === val) return;
+    c.gain = val;
+    if (this.ctlReady) this.emit('param', { g: 'ch', i, key: 'gain', value: val });
+  }
+
+  askSnapNames() { this.namesAt = Date.now(); this.send('/Snapshots/Count/?'); this.send('/Snapshots/Names/?'); this.send('/Console/Session/Filename/?'); }
+  // Escena que se enseña: número y nombre del snapshot cargado, como en la mesa (100 → «1», 150 → «1.5»);
+  // sin snapshots, el nombre de la sesión.
+  updateScene() {
+    let sc = null;
+    if (this.snapCount === 0 || (this.snapIdx == null && this.session)) sc = this.session ? { num: '', name: this.session } : null;
+    else if (this.snapIdx != null) {
+      const e = this.snapNames[this.snapIdx];
+      if (!e && Date.now() - (this.namesAt || 0) < 1500) { clearTimeout(this.sceneWait); this.sceneWait = setTimeout(() => this.updateScene(), 1600); return; } // espera al nombre
+      sc = { num: e && e.num != null ? String(+(e.num / 100).toFixed(2)) : String(this.snapIdx + 1), name: (e && e.name) || '' };
+    }
+    if (!sc || (this.scene && this.scene.num === sc.num && this.scene.name === sc.name)) return;
+    this.scene = sc; this.emit('scene', sc);
+  }
+
   ctlUpdate(g, i, param, v) {
     const c = this.cs && this.cs[g] && this.cs[g][i];
     if (!c) return;
+    if (g === 'ch' && (param === 'gain' || param === 'trim' || param === 'phantom')) return this.chGainUpdate(i, param === 'gain' ? 'ag' : param === 'trim' ? 'tr' : 'ph', v);
     let key, val;
     if (param === 'fader') { key = 'fader'; val = v <= -90 ? -Infinity : Math.round(v * 10) / 10; }
     else if (param === 'mute') { key = 'on'; val = v < 0.5; }
@@ -278,9 +333,14 @@ class DiGiCo extends EventEmitter {
       addr = `${base}/fader`; arg = osc.float(db); out = db <= -90 ? -Infinity : Math.round(db * 10) / 10;
     } else if (key === 'on') {
       addr = `${base}/mute`; arg = osc.float(value ? 0 : 1); out = !!value;
+    } else if (key === 'gain' && g === 'ch' && c.gain != null && c.kind === 'trim') {
+      const db = Math.min(40, Math.max(-40, Math.round(Number(value) * 2) / 2)); // trim digital, pasos de 0,5 dB
+      addr = `${base}/Channel_Input/trim`; arg = osc.float(db); out = db;
+      this.chIn[i].tr = db; this.trims[i] = db;
     } else if (key === 'gain' && g === 'ch' && c.gain != null) {
       const db = Math.min(60, Math.max(-20, Math.round(Number(value) * 2) / 2)); // pasos de 0,5 dB
       addr = `${base}/Channel_Input/analog_gain`; arg = osc.float(db); out = db;
+      this.chIn[i].ag = db;
     } else return undefined;
     c[key] = out;
     // Se agrupan los movimientos: como mucho un envío cada 40 ms por parámetro.
@@ -437,11 +497,11 @@ class DiGiCo extends EventEmitter {
       return;
     }
     if (this.cs) {
-      const cm = /^\/(Input_Channels|Aux_Outputs|Group_Outputs|Matrix_Outputs|Control_Groups)\/(\d+)\/(fader|mute|Channel_Input\/analog_gain)$/.exec(m.address);
+      const cm = /^\/(Input_Channels|Aux_Outputs|Group_Outputs|Matrix_Outputs|Control_Groups)\/(\d+)\/(fader|mute|Channel_Input\/analog_gain|Channel_Input\/trim|Channel_Input\/phantom)$/.exec(m.address);
       if (cm && typeof m.args[0] === 'number') {
-        const n = Number(cm[2]) - 1, param = cm[3] === 'fader' ? 'fader' : cm[3] === 'mute' ? 'mute' : 'gain';
+        const n = Number(cm[2]) - 1, param = cm[3] === 'fader' ? 'fader' : cm[3] === 'mute' ? 'mute' : cm[3].endsWith('trim') ? 'trim' : cm[3].endsWith('phantom') ? 'phantom' : 'gain';
         if (cm[1] === 'Input_Channels') this.ctlUpdate('ch', n, param, m.args[0]);
-        else if (param !== 'gain') this.ctlUpdate(cm[1] === 'Control_Groups' ? 'vca' : cm[1] === 'Matrix_Outputs' ? 'mtx' : 'bus', cm[1] === 'Group_Outputs' ? this.out.aux + n : n, param, m.args[0]);
+        else if (param === 'fader' || param === 'mute') this.ctlUpdate(cm[1] === 'Control_Groups' ? 'vca' : cm[1] === 'Matrix_Outputs' ? 'mtx' : 'bus', cm[1] === 'Group_Outputs' ? this.out.aux + n : n, param, m.args[0]);
       }
     }
     if (this.probeLog && this.probeLog.items.length < 8 && !/^\/Console\//.test(m.address) && !/\/name$/.test(m.address)) {
@@ -471,11 +531,19 @@ class DiGiCo extends EventEmitter {
     }
 
     if (m.address === '/Meters/values') return this.onMeters(m.args);
-    if (m.address === '/Snapshots/Current_Snapshot') { // número (y quizá nombre) del snapshot cargado
-      const num = m.args.find((a) => typeof a === 'number'), name = m.args.find((a) => typeof a === 'string') || '';
-      if (num != null && (!this.scene || this.scene.num !== num || this.scene.name !== name)) { this.scene = { num: Math.round(num), name }; this.emit('scene', this.scene); }
-      return;
+    if (m.address === '/Snapshots/Current_Snapshot') { // posición (desde 0) del snapshot cargado
+      const k = m.args.find((a) => typeof a === 'number');
+      if (k == null) return;
+      if (this.snapIdx !== Math.round(k)) { this.snapIdx = Math.round(k); if (!this.snapNames[this.snapIdx]) this.askSnapNames(); }
+      return this.updateScene();
     }
+    if (m.address === '/Snapshots/name' && typeof m.args[0] === 'number') { // [posición, número×100, ?, nombre]
+      const name = m.args.find((a) => typeof a === 'string') || '', num = typeof m.args[1] === 'number' ? m.args[1] : null;
+      this.snapNames[Math.round(m.args[0])] = { num, name };
+      return this.updateScene();
+    }
+    if (m.address === '/Snapshots/count' && typeof m.args[0] === 'number') { this.snapCount = m.args[0]; return this.updateScene(); }
+    if (m.address === '/Console/Session/Filename' && typeof m.args[0] === 'string') { this.session = m.args[0].replace(/\.ses$/i, ''); return this.updateScene(); }
     const sm = /^\/Input_Channels\/(\d+)\/Aux_Send\/(\d+)\/(send_level|send_on)$/.exec(m.address);
     if (sm && typeof m.args[0] === 'number') {
       const i = Number(sm[1]) - 1, bus = Number(sm[2]) - 1, key = sm[3] === 'send_level' ? 'level' : 'on';
@@ -509,6 +577,7 @@ class DiGiCo extends EventEmitter {
     const nm = m.address.match(/^\/Input_Channels\/(\d+)\/Channel_Input\/name$/);
     if (nm && typeof m.args[0] === 'string') {
       this.names[nm[1]] = m.args[0];
+      if (this.cs && this.chIn[nm[1] - 1]) this.chGainUpdate(nm[1] - 1, 'ph', this.chIn[nm[1] - 1].ph); // el nombre del socket decide trim o previo
       clearTimeout(this.layoutTimer);
       this.layoutTimer = setTimeout(() => this.emitLayout(), 300);
     }
@@ -820,6 +889,7 @@ class DiGiCo extends EventEmitter {
     clearTimeout(this.ctlTimer);
     clearTimeout(this.flushTimer);
     clearTimeout(this.vcaNameTimer);
+    clearTimeout(this.kindTimer);
     try { if (this.sock) this.sock.close(); } catch {}
   }
 }

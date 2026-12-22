@@ -57,7 +57,7 @@ const TYPES = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript', '
 
 // Opciones que la app puede enviar para cada marca.
 const ALLOWED = {
-  auto: ['ip'], yamaha: ['ip'], digico: ['ip', 'send-port', 'listen-port', 'nic'], sim: [],
+  auto: ['ip'], yamaha: ['ip'], digico: ['ip', 'send-port', 'listen-port', 'nic', 'digico-gain'], sim: [],
 };
 
 // Direcciones de este ordenador para abrir la app desde el móvil, de más a menos probable:
@@ -124,6 +124,7 @@ function sanitize(input) {
     if (!v) continue;
     if (key === 'ip' && !net.isIPv4(v)) return { error: `"${v}" no es una IP válida. Debe tener la forma 192.168.1.20.`, key: 'err.badIp', p: { ip: v } };
     if (key === 'nic' && !/^[A-Za-z0-9_.:-]{1,16}$/.test(v)) continue; // nombre de adaptador no válido: se ignora (automático)
+    if (key === 'digico-gain' && !['auto', 'previo', 'trim'].includes(v)) continue; // qué mueve la ganancia: auto | previo | trim
     if (key.endsWith('port') && !(Number(v) >= 1 && Number(v) <= 65535)) return { error: `Puerto no válido: ${v}`, key: 'err.badPort', p: { v } };
     cfg[key] = v;
   }
@@ -857,7 +858,7 @@ function lcGoto(k, fresh = false) {
     if (db >= thr) (st.keys.includes(x) ? lc.unarmed : lc.busy).add(x);
   }));
   if (lc.mode === 'guided' && lc.active && lc.cur < 0) lcFinish(); // no quedan pasos: terminado
-  if (driver && typeof driver.lineCheckCue === 'function') driver.lineCheckCue(lc.active && st ? st.keys : []); // el simulador hace de técnico de escenario
+  if (driver && typeof driver.lineCheckCue === 'function') driver.lineCheckCue(lc.active && st ? st.keys : [], lc.active); // el simulador hace de técnico de escenario
   lcSend(); lcSave(true);
 }
 // Siguiente paso pendiente después de k (y si no hay, el primero pendiente desde el principio); −1 si no queda ninguno.
@@ -866,14 +867,14 @@ function lcNextPending(k) {
   for (let j = 0; j <= k && j < lc.steps.length; j++) if (lc.steps[j].state === 'pending') return j;
   return -1;
 }
-function lcFinish() { lc.active = false; lc.cur = -1; lc.finishedAt = Date.now(); }
+function lcFinish() { lc.active = false; lc.cur = -1; lc.finishedAt = Date.now(); if (driver && typeof driver.lineCheckCue === 'function') driver.lineCheckCue([], false); }
 function lcCommand(msg) {
   if (msg.type === 'lc-start') { lcStart(msg); return; }
-  if (msg.type === 'lc-stop') { if (lc.active) lcFinish(); if (driver && typeof driver.lineCheckCue === 'function') driver.lineCheckCue([]); lcSend(); lcSave(true); return; }
+  if (msg.type === 'lc-stop') { if (lc.active) lcFinish(); if (driver && typeof driver.lineCheckCue === 'function') driver.lineCheckCue([], false); lcSend(); lcSave(true); return; }
   if (msg.type === 'lc-resume') { // seguir un line check interrumpido (la app se cerró) o terminado antes de tiempo
     if (lc.active || !lc.steps.length) return;
     lc.active = true; lc.interrupted = false; lc.finishedAt = 0;
-    if (lc.mode === 'guided') lcGoto(lcNextPending(-1)); else { lcSend(); lcSave(true); }
+    if (lc.mode === 'guided') lcGoto(lcNextPending(-1)); else { if (driver && typeof driver.lineCheckCue === 'function') driver.lineCheckCue([], true); lcSend(); lcSave(true); }
     return;
   }
   if (!lc.active || lc.mode !== 'guided') return;
@@ -1307,7 +1308,7 @@ wss.on('connection', (ws, req) => {
       const i = msg.i;
       if (msg.g !== 'ch' || !Number.isInteger(i) || !Number.isFinite(msg.value)) return;
       // Solo en canales sin ganancia HA.
-      if (state.control && state.control.ch[i] && state.control.ch[i].gain != null) return;
+      if (state.control && state.control.ch[i] && state.control.ch[i].gain != null && state.control.ch[i].gainKind !== 'trim') return; // con previo propio manda el de la mesa
       const r = receivers.find((x) => Object.values(x.map).some((l) => l.includes(i)));
       const value = r && r.setGain(i, msg.value);
       if (value === undefined || !ext[i]) return;

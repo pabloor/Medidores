@@ -537,6 +537,8 @@
   .lc-cmp b { font-weight: 600; }
   .lc-links { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-top: 8px; font-size: 14px; }
   .lc-links a { color: var(--sig); }
+  .lc-links button { padding: 8px 12px; border-radius: 9px; border: 1px solid var(--sig); background: var(--sig); color: #07130c; font-size: 14px; font-weight: 600; cursor: pointer; } /* «Seguir donde se quedó» */
+  .lc-links button[hidden] { display: none; }
   #lcInfo { width: min(480px, 92vw); }
   #lcInfo .sub { font-size: 14px; color: var(--muted); margin: -6px 0 10px; }
   .lc-probs { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; }
@@ -844,6 +846,7 @@
     <label class="field"><span data-i18n="setup.sendPort"></span><input id="sendPort" inputmode="numeric" placeholder="8000"></label>
     <label class="field"><span data-i18n="setup.listenPort"></span><input id="listenPort" inputmode="numeric" placeholder="9000"></label>
     <label class="field nic"><span data-i18n="setup.nic"></span><select id="setupNic"></select><small data-i18n="setup.nicHint"></small></label>
+    <label class="field nic"><span data-i18n="setup.dgGain"></span><select id="setupDgGain"><option value="auto" data-i18n="setup.dgGainAuto"></option><option value="previo" data-i18n="setup.dgGainPre"></option><option value="trim" data-i18n="setup.dgGainTrim"></option></select><small data-i18n="setup.dgGainHint"></small></label>
   </div>
   <p class="error" id="setupError" role="alert"></p>
   <div class="actions">
@@ -1391,6 +1394,7 @@
     $('ipInput').value = c.ip || '';
     $('sendPort').value = c['send-port'] || '';
     $('listenPort').value = c['listen-port'] || '';
+    $('setupDgGain').value = c['digico-gain'] || 'auto';
     setupNicWanted = c.nic || ''; fillSetupNic(); askNics();
     $('setupCancel').hidden = !current;
     choose(c.driver && HINTS[c.driver] ? c.driver : 'auto');
@@ -1405,7 +1409,7 @@
     if ((chosen === 'yamaha' || chosen === 'digico') && !ip) { $('setupError').textContent = t('err.needIp'); return; }
     if (ip && !/^\d{1,3}(\.\d{1,3}){3}$/.test(ip)) { $('setupError').textContent = t('err.ipForm', { ex: '192.168.1.20' }); return; }
     if (!ws || ws.readyState !== 1) { $('setupError').textContent = t('err.noBridge'); return; }
-    ws.send(JSON.stringify({ type: 'connect', driver: chosen, ip, 'send-port': $('sendPort').value.trim(), 'listen-port': $('listenPort').value.trim(), nic: chosen === 'digico' ? $('setupNic').value : '' }));
+    ws.send(JSON.stringify({ type: 'connect', driver: chosen, ip, 'send-port': $('sendPort').value.trim(), 'listen-port': $('listenPort').value.trim(), nic: chosen === 'digico' ? $('setupNic').value : '', 'digico-gain': chosen === 'digico' ? $('setupDgGain').value : '' }));
     setup.close();
     if (isLocal && urls.length && !store.get('phoneShown', false)) { store.set('phoneShown', true); $('phone').showModal(); }
   };
@@ -1528,8 +1532,10 @@
     if (hasGain) {
       const step = (dir) => {
         const d = data(cs);
-        if (d.gain != null && ctrl.caps.gain) {
-          const nv = Math.min(ctrl.caps.gain.max, Math.max(ctrl.caps.gain.min, d.gain + dir * ctrl.caps.gain.step));
+        if (d.gain != null && ctrl.caps.gain && !(d.gainKind === 'trim' && extState[cs.i])) {
+          // DiGiCo: las entradas sin previo mueven el trim digital, con su propio rango (gainMin/gainMax)
+          const lo = d.gainMin != null ? d.gainMin : ctrl.caps.gain.min, hi = d.gainMax != null ? d.gainMax : ctrl.caps.gain.max;
+          const nv = Math.min(hi, Math.max(lo, d.gain + dir * ctrl.caps.gain.step));
           if (nv === d.gain) return;
           d.gain = nv; renderStrip(cs); send(cs, 'gain', nv); touch();
           return;
@@ -1708,7 +1714,7 @@
       const nums = [...new Set(v.split(/[,\s]+/).filter(Boolean).map(Number))];
       const bad = nums.find((n) => !Number.isInteger(n) || n < 1);
       if (bad !== undefined || !nums.length) { $('shErr').textContent = t('sh.errChannel', { v }); return; }
-      const ha = nums.find((n) => { const d = ctrl && ctrl.ch[n - 1]; return d && d.gain != null; });
+      const ha = nums.find((n) => { const d = ctrl && ctrl.ch[n - 1]; return d && d.gain != null && d.gainKind !== 'trim'; });
       if (ha !== undefined) { $('shErr').textContent = t('sh.errHasHa', { n: ha }); return; }
       map[k] = nums.length === 1 ? nums[0] : nums;
     }
@@ -2032,9 +2038,9 @@
     cs.on.textContent = muteBtn ? 'MUTE' : 'ON';
     cs.on.setAttribute('aria-pressed', String(muteBtn ? !d.on : !!d.on));
     if (cs.g === 'ch') {
-      const e = d.gain == null ? extState[cs.i] : null;
+      const e = d.gain == null || d.gainKind === 'trim' ? extState[cs.i] : null; // un receptor Shure manda sobre el trim
       cs.gain.textContent = e ? (e.online && e.gain != null ? fmtGain(e.gain) : '—') : fmtGain(d.gain);
-      cs.gunit.textContent = e ? 'SHURE' : 'dB';
+      cs.gunit.textContent = e ? 'SHURE' : d.gainKind === 'trim' ? 'TRIM' : 'dB';
       cs.grow.classList.toggle('ext', !!e);
       cs.gain.title = e ? t(e.online ? 'gain.shureTitle' : 'gain.shureOff') : '';
       cs.el.classList.toggle('nogain', !ctrl.caps.gain && !e);
@@ -2163,8 +2169,8 @@
 
   // =============== Escena actual ===============
   function onScene(m) {
-    const txt = m.name ? `${m.num} · ${m.name}` : t('scene.num', { n: m.num });
-    $('sceneChip').hidden = m.num == null;
+    const txt = m.num === '' ? m.name : m.name ? `${m.num} · ${m.name}` : t('scene.num', { n: m.num }); // num vacío: solo el nombre (la sesión)
+    $('sceneChip').hidden = m.num == null || (m.num === '' && !m.name);
     $('sceneChip').textContent = txt;
     $('sceneChip').title = t('scene.title');
     if (m.changed) toast(t('scene.toast', { s: txt }));

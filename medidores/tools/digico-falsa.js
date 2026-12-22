@@ -30,20 +30,26 @@ sock.on('message', (b) => {
     const f = Buffer.alloc(4); f.writeFloatBE(Math.round((0.5 + 0.5 * Math.sin(Date.now() / 700)) * 100) / 100); // valor que cambia con el tiempo
     sock.send(Buffer.concat([pad(addr), f]), PORT, HOST);
   }
-  else if (m.address === '/Snapshots/Current_Snapshot/?') { const n = 1 + Math.floor(Date.now() / 30000) % 4; reply('/Snapshots/Current_Snapshot', [n, ['Intro', 'Verso', 'Estribillo', 'Puente'][n - 1]]); } // cambia cada 30 s
+  // Snapshots como en una SD7 Quantum: Current_Snapshot es la posición desde 0; los nombres llegan con /Snapshots/Names/?.
+  // NOSNAP=1: sesión sin snapshots (se enseña el nombre de la sesión). Cambia de snapshot cada 30 s.
+  else if (m.address === '/Snapshots/Current_Snapshot/?') { if (!process.env.NOSNAP) reply('/Snapshots/Current_Snapshot', [Math.floor(Date.now() / 30000) % 4]); }
+  else if (m.address === '/Snapshots/Count/?') reply('/Snapshots/count', [process.env.NOSNAP ? 0 : 4]);
+  else if (m.address === '/Snapshots/Names/?') { if (!process.env.NOSNAP) ['Intro', 'Verso', 'Estribillo', 'Puente'].forEach((n, k) => reply('/Snapshots/name', [k, (k + 1) * 100, 0, n])); }
+  else if (m.address === '/Console/Session/Filename/?') reply('/Console/Session/Filename', ['bolo prueba.ses']);
   else if (/^\/Input_Channels\/\d+\/Aux_Send\/\d+\/(send_level|send_on)\/\?$/.test(m.address)) { // envíos a auxiliares (rutas supuestas, como en el driver)
     const a = m.address.slice(0, -2), ch = Number(a.split('/')[2]);
     reply(a, [osc.float(ctl.has(a) ? ctl.get(a) : /send_on$/.test(a) ? 1 : ch % 3 === 0 ? -150 : -10 + (ch % 7))]);
   }
   else if (/^\/Input_Channels\/\d+\/Aux_Send\/\d+\/(send_level|send_on)$/.test(m.address) && m.args.length) { ctl.set(m.address, m.args[0]); console.log(`[set] ${m.address} = ${m.args[0]}`); }
   else if (m.address === '/Input_Channels/7/Channel_Input/trim/?') reply('/Input_Channels/7/Channel_Input/trim', [osc.float(TRIM7)]);
-  else if (/^\/(Input_Channels|Aux_Outputs|Group_Outputs|Matrix_Outputs|Control_Groups)\/\d+\/(fader|mute|Channel_Input\/analog_gain)\/\?$/.test(m.address)) {
-    // consulta de un parámetro de control: responde con el valor guardado (o uno por defecto)
-    const a = m.address.slice(0, -2);
-    const v = ctl.has(a) ? ctl.get(a) : /fader$/.test(a) ? 0 : /mute$/.test(a) ? 0 : 20;
+  else if (/^\/(Input_Channels|Aux_Outputs|Group_Outputs|Matrix_Outputs|Control_Groups)\/\d+\/(fader|mute|Channel_Input\/(analog_gain|trim|phantom))\/\?$/.test(m.address)) {
+    // consulta de un parámetro de control: responde con el valor guardado (o uno por defecto).
+    // Las entradas 17–24 son «Dante» (sin previo: analog_gain 0, como en la mesa real) y se ajustan con el trim.
+    const a = m.address.slice(0, -2), ch = Number(a.split('/')[2]), dante = /^\/Input_Channels\//.test(a) && ch > 16;
+    const v = ctl.has(a) ? ctl.get(a) : /fader$/.test(a) ? 0 : /mute$/.test(a) ? 0 : /trim$/.test(a) ? (dante ? 3 : 0) : /phantom$/.test(a) ? 0 : dante ? 0 : 20;
     reply(a, [osc.float(v)]);
   }
-  else if (/^\/(Input_Channels|Aux_Outputs|Group_Outputs|Matrix_Outputs|Control_Groups)\/\d+\/(fader|mute|Channel_Input\/analog_gain)$/.test(m.address) && m.args.length) {
+  else if (/^\/(Input_Channels|Aux_Outputs|Group_Outputs|Matrix_Outputs|Control_Groups)\/\d+\/(fader|mute|Channel_Input\/(analog_gain|trim))$/.test(m.address) && m.args.length) {
     ctl.set(m.address, m.args[0]); console.log(`[set] ${m.address} = ${m.args[0]}`);
   }
   else if (m.address === '/Meters/clear') subs.clear();
@@ -55,7 +61,7 @@ sock.on('message', (b) => {
     const [, kind, n] = m.address.split('/'); reply(m.address.slice(0, -2), [`${kind === 'Aux_Outputs' ? 'Aux' : kind === 'Group_Outputs' ? 'Grp' : 'Mtx'} ${n}`]);
   }
   else if (/^\/Control_Groups\/\d+\/name\/\?$/.test(m.address)) reply(m.address.slice(0, -2), [`VCA ${m.address.split('/')[2]}`]);
-  else if (m.address.endsWith('/name/?')) reply(m.address.slice(0, -2), [`Canal ${m.address.split('/')[2]}`]);
+  else if (m.address.endsWith('/name/?')) { const n = Number(m.address.split('/')[2]); reply(m.address.slice(0, -2), [n > 16 ? `4:Dante ${n - 16}` : `Canal ${n}`]); }
 });
 // Medidores como los envía la mesa real: /Meters/values con pares (id 0-based, entero con dos mitades de 16 bits:
 // pico retenido arriba, nivel abajo, en −dB; 126 = silencio). Unas veces por lotes de 24 pares y otras de un solo canal.

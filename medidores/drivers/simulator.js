@@ -47,7 +47,7 @@ class Simulator extends EventEmitter {
       const beat = t * 2; // 120 bpm
       const hit = (phase, decay) => Math.exp(-frac(phase) * decay);
       const song = 0.5 + 0.5 * Math.sin(t / 9); // intensidad que sube y baja
-      if (process.env.SIM_LINECHECK) { const lv = this.lineCheckLevels(t); this.lastBus = lv[1]; return this.emit('levels', lv); }
+      if (process.env.SIM_LINECHECK || this.lcOn) { const lv = this.lineCheckLevels(t); this.lastBus = lv[1]; return this.emit('levels', lv); }
       const ch = CH.map((name, i) => {
         if (name === 'Talk') return -90;
         if (name === 'Bombo') return -42 + 38 * hit(beat, 9) + noise();
@@ -93,7 +93,7 @@ class Simulator extends EventEmitter {
     return s[key];
   }
 
-  // SIM_LINECHECK=1: simula un line check con fallos a propósito.
+  // Line check simulado con fallos a propósito: siempre que hay un line check en marcha, o todo el rato con SIM_LINECHECK=1.
   // Con el line check guiado en marcha, hace de técnico de escenario: el servidor le dice qué tiras tocan (lineCheckCue)
   // y, un segundo después, les da señal durante unos segundos. La primera vez que se pide cada una reproduce su fallo;
   // la segunda ya está "arreglado" (así se ve que el guiado vuelve a los pendientes al final):
@@ -102,7 +102,10 @@ class Simulator extends EventEmitter {
   //   con 16 Voz suena también 17 Coro 1 (micro abierto) · el bus Mon 3 sale por Mon 4 (cruce de envíos)
   // Sin line check guiado (o en libre), da señal a un canal y a un bus cada 2,5 s, con los mismos fallos.
   // En los dos casos, 20 PC L y 14 Teclas R tienen un zumbido bajo y constante.
-  lineCheckCue(keys) {
+  // Mientras hay un line check en marcha (active), el simulador deja de sonar «a nivel de bolo» y hace de técnico de
+  // escenario aunque no se haya arrancado con SIM_LINECHECK; al pararlo o terminarlo vuelve a sonar todo.
+  lineCheckCue(keys, active = keys.length > 0) {
+    this.lcOn = !!active;
     const id = keys.join('|');
     this.lcVisits = this.lcVisits || new Map();
     const n = (this.lcVisits.get(id) || 0) + 1;
