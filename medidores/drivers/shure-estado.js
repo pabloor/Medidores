@@ -3,9 +3,11 @@
 // publicado por Shure para Axient Digital, ULX-D y QLX-D:
 //   < GET 1 BATT_BARS >      -> < REP 1 BATT_BARS 004 >        0-5 rayas; 255 = desconocido (sin petaca)
 //   < GET 1 BATT_RUN_TIME >  -> < REP 1 BATT_RUN_TIME 00185 >  minutos que le quedan; 65535/65534 = desconocido o calculando
+//                                                              (con pilas alcalinas, BATT_TYPE ALKA, siempre 65535: solo rayas)
 //   < GET 1 CHAN_NAME >      -> < REP 1 CHAN_NAME {Voz      } >
-//   < GET 1 RX_RF_LVL >      -> < REP 1 RX_RF_LVL 080 >        ULX-D/QLX-D: dBm = valor − 128 (ULXD4D firmware 2.9, 22-12-2026: sin petaca da 020–024,
-//                                                                 −108…−104 dBm, el ruido de fondo; con petaca, sin verificar)
+//   < GET 1 RX_RF_LVL >      -> < REP 1 RX_RF_LVL 080 >        ULX-D/QLX-D: dBm = valor − 128 (verificado con un ULXD4D firmware 2.9 y
+//                                                                 petacas ULXD1, 22-12-2026: sin petaca 020–024 = −108…−104 dBm,
+//                                                                 el ruido de fondo; con petaca cerca, 079–082 = −49…−46 dBm)
 //   < GET 1 RSSI 1 >         -> < REP 1 RSSI 1 080 >           Axient Digital, por antena: dBm = valor − 120 (SIN VERIFICAR)
 // Un modelo que no conozca un comando contesta con un error que se ignora.
 const { ShureReceiver } = require('./shure');
