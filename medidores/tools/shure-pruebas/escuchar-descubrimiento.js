@@ -2,7 +2,8 @@
 // Wireless Workbench encuentra los equipos sin que se escriba su IP, así que se anuncian de alguna forma. Candidatos:
 //   SLP (Service Location Protocol)  multicast 239.255.255.253, UDP 427
 //   mDNS / Bonjour                    multicast 224.0.0.251, UDP 5353
-//   Multicast propio de Shure         239.255.254.253, UDP 8427 (sin confirmar)
+//   Multicast propio de Shure         239.255.254.253, UDP 8427 (confirmado: un ULXD4D se anuncia cada 4 s con un paquete
+//                                     SLP de 323 bytes: modelo, función ULXD2_RX y su IP)
 //   Difusión (broadcast) a la red     UDP 427, 8427
 // Uso: node tools/shure-pruebas/escuchar-descubrimiento.js <adaptador> [segundos]     p. ej.: node … en9 60
 //      Con los equipos encendidos en esa red. Si puedes, abre Wireless Workbench mientras escucha (sus búsquedas y las
