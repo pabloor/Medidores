@@ -5,9 +5,9 @@
 //   < GET 1 BATT_RUN_TIME >  -> < REP 1 BATT_RUN_TIME 00185 >  minutos que le quedan; 65535/65534 = desconocido o calculando
 //                                                              (con pilas alcalinas, BATT_TYPE ALKA, siempre 65535: solo rayas)
 //   < GET 1 CHAN_NAME >      -> < REP 1 CHAN_NAME {Voz      } >
-//   < GET 1 RX_RF_LVL >      -> < REP 1 RX_RF_LVL 080 >        ULX-D/QLX-D: dBm = valor − 128 (verificado con un ULXD4D firmware 2.9 y
-//                                                                 petacas ULXD1, 22-12-2026: sin petaca 020–024 = −108…−104 dBm,
-//                                                                 el ruido de fondo; con petaca cerca, 079–082 = −49…−46 dBm)
+//   < GET 1 RX_RF_LVL >      -> < REP 1 RX_RF_LVL 080 >        ULX-D/QLX-D: dBm = valor − 144 (calibrado con un ULXD4D y petacas ULXD1
+//                                                                 contra Wireless Workbench 6.15, 22-12-2026: 74 → −70 y 54 → −90 dBm en el
+//                                                                 mismo canal; Workbench no enseña más de −70. Sin petaca da 020–024.)
 //   < GET 1 RSSI 1 >         -> < REP 1 RSSI 1 080 >           Axient Digital, por antena: dBm = valor − 124 (calibrado con un AD4D y petacas
 //                                                              ADX1 contra Wireless Workbench 6.15, 22-12-2026: con −120 la app marcaba 4 dB
 //                                                              más que Workbench en los dos canales, con −81 y −76 dBm)
@@ -62,7 +62,7 @@ class ShureStatusReceiver extends ShureReceiver {
     if ((key === 'BATT_BARS' || key === 'TX_BATT_BARS') && Number.isFinite(num)) put('bars', num === UNKNOWN_BARS || num > 5 ? null : num);
     else if ((key === 'BATT_RUN_TIME' || key === 'TX_BATT_MINS') && Number.isFinite(num)) put('mins', num >= 65534 ? null : num);
     else if (key === 'CHAN_NAME') put('name', rest.replace(/^\{|\}$/g, '').trim());
-    else if (key === 'RX_RF_LVL' && Number.isFinite(num)) put('rf', num - 128);
+    else if (key === 'RX_RF_LVL' && Number.isFinite(num)) put('rf', num - 144);
     else if (key === 'RSSI') { // "1 080": antena y valor; se muestra la mejor antena
       const [ant, val] = rest.split(/\s+/).map((x) => parseInt(x, 10));
       if (Number.isFinite(ant) && Number.isFinite(val)) { s.rssi[ant] = val - 124; put('rf', Math.max(...Object.values(s.rssi))); }
