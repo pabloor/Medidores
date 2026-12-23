@@ -19,8 +19,10 @@ const HOST = process.env.HOST || '127.0.0.1'; // HOST=192.0.2.2 para probar con 
 const PORT = Number(process.env.PORT || 9000); // PORT=9100 (con --listen-port 9100) para probar sin que interfiera una mesa real en la red
 const bundle = (msg) => { const h = Buffer.alloc(16); h.write('#bundle\0', 0, 'ascii'); h.writeUInt32BE(0, 8); h.writeUInt32BE(1, 12); const s = Buffer.alloc(4); s.writeUInt32BE(msg.length); return Buffer.concat([h, s, msg]); };
 const reply = (a, args) => { const m = osc.encode(a, args); sock.send(process.env.BUNDLE ? bundle(m) : m, PORT, HOST); }; // BUNDLE=1: como con "Bundles" activado en la mesa
+// ECHO=<ms>: devuelve cada cambio que recibe, con ese retraso, como hace una SD7 Quantum.
 sock.on('message', (b) => {
   const m = osc.decode(b);
+  if (process.env.ECHO && m.args.length && /\/(fader|mute|send_level|send_on|analog_gain|trim)$/.test(m.address)) setTimeout(() => reply(m.address, [osc.float(m.args[0])]), Number(process.env.ECHO));
   if (m.address === '/Console/Name/?') reply('/Console/Name', ['SD12 12345']);
   else if (m.address === '/Console/Input_Channels/?') reply('/Console/Input_Channels', [24]);
   else if (m.address === '/Console/Channels/?') { reply('/Console/Aux_Outputs', [6]); reply('/Console/Group_Outputs', [6]); reply('/Console/Matrix_Outputs', [8]); reply('/Console/Control_Groups', [12]); } // la Quantum real dice cuántas salidas tiene

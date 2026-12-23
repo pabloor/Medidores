@@ -18,7 +18,7 @@
 //   (Dynamics/comp_in = 0), así que solo se enseña con comp_in = 1.
 //   con la mesa: se supone el mismo formato (mitad baja = dB de reducción; 126 = sin dato). La puerta no anuncia medidor propio.
 //
-// ENVÍOS A AUXILIARES (mezcla por músico) y SNAPSHOT ACTUAL. SIN VERIFICAR con una mesa (no hay documentación pública):
+// ENVÍOS A AUXILIARES (mezcla por músico) y SNAPSHOT ACTUAL. Verificado con una SD7 Quantum (sin documentación pública):
 //   /Input_Channels/N/Aux_Send/M/send_level   float dB (-150 = −∞)      /Input_Channels/N/Aux_Send/M/send_on   float 0/1
 //   /Snapshots/Current_Snapshot               posición (desde 0) del snapshot cargado      (verificado en una SD7 Quantum)
 //   /Snapshots/Names/?  → /Snapshots/name [posición, número×100, ?, nombre] por cada snapshot;  /Snapshots/Count/? → /Snapshots/count [n]
@@ -38,6 +38,7 @@ const dgram = require('dgram');
 const os = require('os');
 const EventEmitter = require('events');
 const osc = require('./osc');
+const ECHO_MS = 500; // tiempo tras mover algo desde la app en que se ignora el eco viejo de la mesa
 
 class DiGiCo extends EventEmitter {
   constructor(opts) {
@@ -88,6 +89,7 @@ class DiGiCo extends EventEmitter {
     this.cs = null;        // control: { ch, bus, mtx } con [{ fader, on, gain }] por tira
     this.ctlReady = false;
     this.pendSets = new Map();
+    this.sent = new Map();     // lo último que ha movido la app: dirección -> { v, t, timer } (ver staleEcho)
     this.chVals = new Map(); // parámetro -> Map(canal -> { v, tags, t, n }): último valor que la mesa ha enviado de cada canal
     this.grComp = []; this.compIn = []; this.compAsk = 0; this.grBase = -1; // reducción del compresor de cada entrada (dB) e id del primer medidor de reducción
     this.sends = [];       // envíos a auxiliares: sends[aux][canal] = { level, on } (se piden al abrir una mezcla)
@@ -288,7 +290,6 @@ class DiGiCo extends EventEmitter {
     if (kindChanged && this.ctlReady) { // cambia el tipo de control: se vuelve a publicar todo (agrupado)
       c.gain = val;
       clearTimeout(this.kindTimer);
-    clearTimeout(this.sceneWait);
       this.kindTimer = setTimeout(() => this.emit('control', this.encodeControl()), 300);
       return;
     }
@@ -352,14 +353,28 @@ class DiGiCo extends EventEmitter {
       this.chIn[i].ag = db;
     } else return undefined;
     c[key] = out;
-    // Se agrupan los movimientos: como mucho un envío cada 40 ms por parámetro.
+    this.queueSet(addr, arg);
+    return out;
+  }
+  // Se agrupan los movimientos: como mucho un envío cada 40 ms por parámetro.
+  queueSet(addr, arg) {
     this.pendSets.set(addr, arg);
+    const old = this.sent.get(addr);
+    if (old) clearTimeout(old.timer);
+    // Al acabar el movimiento se pregunta el valor a la mesa, por si alguien lo movió allí a la vez.
+    const timer = setTimeout(() => { this.sent.delete(addr); this.send(`${addr}/?`); }, ECHO_MS);
+    this.sent.set(addr, { v: arg.v, timer });
     if (!this.flushTimer) this.flushTimer = setTimeout(() => {
       this.flushTimer = null;
       for (const [a, v] of this.pendSets) this.send(a, [v]);
       this.pendSets.clear();
     }, 40);
-    return out;
+  }
+  // La mesa devuelve cada cambio que manda la app, con retraso: al arrastrar un fader llega el valor anterior cuando ya se ha
+  // enviado el siguiente, y las demás pantallas saltaban atrás. Ese eco viejo se ignora (visto con una SD7 Quantum).
+  staleEcho(addr, value) {
+    const e = this.sent.get(addr);
+    return !!e && Math.abs(value - e.v) > 0.05;
   }
 
   // ---- Envíos de las entradas a un auxiliar (mezcla de monitores). Solo las auxiliares tienen envíos (bus < out.aux).
@@ -380,8 +395,7 @@ class DiGiCo extends EventEmitter {
       addr = `/Input_Channels/${i + 1}/Aux_Send/${bus + 1}/send_level`; arg = osc.float(db); s.level = db <= -90 ? -Infinity : Math.round(db * 10) / 10;
     } else if (key === 'on') { addr = `/Input_Channels/${i + 1}/Aux_Send/${bus + 1}/send_on`; arg = osc.float(value ? 1 : 0); s.on = !!value; }
     else return undefined;
-    this.pendSets.set(addr, arg);
-    if (!this.flushTimer) this.flushTimer = setTimeout(() => { this.flushTimer = null; for (const [a, v] of this.pendSets) this.send(a, [v]); this.pendSets.clear(); }, 40);
+    this.queueSet(addr, arg);
     return s[key];
   }
 
@@ -505,7 +519,8 @@ class DiGiCo extends EventEmitter {
       if (this.rx.bad.length < 5) this.rx.bad.push(`${buf.length} bytes: ${buf.subarray(0, 48).toString('hex')}`);
       return;
     }
-    if (this.cs) {
+    const stale = typeof m.args[0] === 'number' && this.staleEcho(m.address, m.args[0]);
+    if (this.cs && !stale) {
       const cm = /^\/(Input_Channels|Aux_Outputs|Group_Outputs|Matrix_Outputs|Control_Groups)\/(\d+)\/(fader|mute|Channel_Input\/analog_gain|Channel_Input\/trim|Channel_Input\/phantom)$/.exec(m.address);
       if (cm && typeof m.args[0] === 'number') {
         const n = Number(cm[2]) - 1, param = cm[3] === 'fader' ? 'fader' : cm[3] === 'mute' ? 'mute' : cm[3].endsWith('trim') ? 'trim' : cm[3].endsWith('phantom') ? 'phantom' : 'gain';
@@ -555,6 +570,7 @@ class DiGiCo extends EventEmitter {
     if (m.address === '/Console/Session/Filename' && typeof m.args[0] === 'string') { this.session = m.args[0].replace(/\.ses$/i, ''); return this.updateScene(); }
     const sm = /^\/Input_Channels\/(\d+)\/Aux_Send\/(\d+)\/(send_level|send_on)$/.exec(m.address);
     if (sm && typeof m.args[0] === 'number') {
+      if (stale) return;
       const i = Number(sm[1]) - 1, bus = Number(sm[2]) - 1, key = sm[3] === 'send_level' ? 'level' : 'on';
       const row = (this.sends[bus] = this.sends[bus] || []), s = (row[i] = row[i] || { level: null, on: null });
       const value = key === 'level' ? (m.args[0] <= -90 ? -Infinity : Math.round(m.args[0] * 10) / 10) : m.args[0] >= 0.5;
@@ -907,6 +923,9 @@ class DiGiCo extends EventEmitter {
     clearTimeout(this.flushTimer);
     clearTimeout(this.vcaNameTimer);
     clearTimeout(this.kindTimer);
+    clearTimeout(this.sceneWait);
+    for (const e of this.sent.values()) clearTimeout(e.timer);
+    this.sent.clear();
     try { if (this.sock) this.sock.close(); } catch {}
   }
 }
