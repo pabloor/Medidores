@@ -89,6 +89,12 @@ setInterval(() => {
     // reducción del compresor (Dynamics/GR_meter_1) de los canales 1-4: sube y baja entre 0 y 12 dB
     const gm = /^\/Input_Channels\/(\d+)\/Dynamics\/GR_meter_1$/.exec(paths.get(id) || '');
     if (gm) { const n = Number(gm[1]); const g = n <= 4 ? Math.round(6 + 6 * Math.sin(t * 2 + n)) : 0; return (g << 16) | g; }
+    // CRUCE=<s>: el grupo 2 calla hasta los <s> segundos y la auxiliar 3 empieza a sonar 6 s después (cruces del line check en buses)
+    if (process.env.CRUCE) {
+      const up = process.uptime() - Number(process.env.CRUCE);
+      if (/^\/Group_Outputs\/2\//.test(paths.get(id) || '')) return up > 0 ? (20 << 16) | 20 : (126 << 16) | 126;
+      if (/^\/Aux_Outputs\/3\//.test(paths.get(id) || '')) return up > 6 ? (20 << 16) | 20 : (126 << 16) | 126;
+    }
     // el grupo 2 tiene señal solo por la derecha (-20 dB): Medidores debe mostrar el lado más alto
     if (/^\/Group_Outputs\/2\/.*\/right$/.test(paths.get(id) || '')) return (20 << 16) | 20;
     return (126 << 16) | 126;

@@ -965,7 +965,10 @@ function lcGuided(now) {
   // Tiras del mismo grupo que suenan además de las del paso (una entrada suena también en sus buses, y un bus en el máster)
   const others = [...lc.hot].filter(([k, h]) => h.above >= LC_HITS && !st.keys.includes(k) && k !== mate && !lc.busy.has(k) && lcSplit(k)[0] === gid);
   // Candidatas a cruce: las que han sonado al menos `cross` segundos en este paso, de la que más a la que menos (hasta tres)
-  const candidates = () => [...lc.hot].filter(([k, h]) => h.total >= crossMs && !st.keys.includes(k) && !lc.busy.has(k) && lcSplit(k)[0] === gid)
+  // En DiGiCo las auxiliares (A) y los grupos (G) van juntos en «Buses»: que el grupo del máster suene a la vez que una auxiliar
+  // es normal, así que solo se comparan tiras del mismo tipo.
+  const kindOf = (k) => { const [, i] = lcSplit(k), s = state.layout.groups[lcGi(gid)].strips[i]; return gid === 'bus' && s ? (/^[A-Z]*/i.exec(s.num || '') || [''])[0] : ''; };
+  const candidates = () => [...lc.hot].filter(([k, h]) => h.total >= crossMs && !st.keys.includes(k) && !lc.busy.has(k) && lcSplit(k)[0] === gid && kindOf(k) === kindOf(st.keys[0]))
     .sort((a, b) => b[1].total - a[1].total).slice(0, 3).map(([k]) => k);
   const sides = st.keys.map(hot);
   st.both = !!(mate && sides.every(Boolean) && hot(mate)); // se pide un solo lado y suenan los dos: no se da por bueno
