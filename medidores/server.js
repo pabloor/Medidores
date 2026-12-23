@@ -1034,7 +1034,8 @@ function lcRows(src = lc) {
   const byKey = new Map(src.items.map((it) => [it.k, it]));
   const r1 = (v) => Math.round(v * 10) / 10;
   if (src.mode === 'guided' && src.steps.length) {
-    const rows = src.steps.map((s) => ({
+    const rows = src.steps.map((s, n) => ({
+      sounding: src === lc && lc.active && n === lc.cur && s.state === 'pending' && s.keys.some((k) => lc.unarmed.has(k)), // ya sonaba al llegar al paso: no cuenta hasta que calle
       keys: s.keys, label: s.keys.map(lcLabel).join(' + '), state: s.state, side: s.side, swapped: s.swapped, both: s.both,
       missingTo: (s.missingTo || []).map(lcLabel).join(', '),
       peak: r1(Math.max(...s.keys.map((k) => (byKey.get(k) || { peak: -90 }).peak))), peaks: s.keys.map((k) => r1((byKey.get(k) || { peak: -90 }).peak)),

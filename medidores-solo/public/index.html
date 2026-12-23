@@ -2120,7 +2120,7 @@
       if ($('lcLive').children.length !== cur.keys.length) $('lcLive').innerHTML = cur.keys.map(() => '<span><i></i></span>').join('');
       [...$('lcLive').querySelectorAll('i')].forEach((el, k) => { el.style.width = `${Math.round(pos(live[k] ?? -90) * 100)}%`; });
       const txt = lcStepText(cur);
-      $('lcState').textContent = txt || t(cur.side ? (cur.side === 'L' ? 'lc.waitLeft' : 'lc.waitRight') : 'lc.waiting');
+      $('lcState').textContent = txt || t(cur.sounding ? 'lc.sounding' : cur.side ? (cur.side === 'L' ? 'lc.waitLeft' : 'lc.waitRight') : 'lc.waiting');
       $('lcState').className = `state${cur.state === 'ok' ? ' ok' : txt ? ' warn' : ''}`;
       $('lcNow').classList.toggle('alert', !!(cur.cross || cur.missing || cur.both || (cur.iem && /^(nosignal|side)$/.test(cur.iem.state)))); // tarjeta en naranja mientras haya un problema
       $('lcIem').hidden = !cur.iem;
