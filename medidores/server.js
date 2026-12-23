@@ -1412,6 +1412,6 @@ server.listen(PORT, '0.0.0.0', () => {
   syncIemTx();
 });
 
-const quit = () => { if (driver) driver.stop(); receivers.forEach((r) => r.stop()); iemTx.forEach((tx) => tx.stop()); setTimeout(() => process.exit(0), iemTx.size ? 300 : 0); }; // los emisores dejan la medición apagada
+const quit = () => { server.close(); if (driver) driver.stop(); receivers.forEach((r) => r.stop()); iemTx.forEach((tx) => tx.stop()); setTimeout(() => process.exit(0), iemTx.size ? 300 : 0); }; // los emisores dejan la medición apagada
 process.on('SIGINT', quit);
 process.on('SIGTERM', quit);

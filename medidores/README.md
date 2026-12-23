@@ -81,7 +81,7 @@ Estas dos funciones se comparten con la versión de escenario (solo lectura). Es
 ## Compresión, mezclas de músicos, inalámbricos, avisos, escenas, perfiles y superficie MIDI
 
 - **Compresión y puerta:** en los medidores de las entradas, una barra naranja baja desde arriba por el borde derecho con lo que reduce el compresor, y un punto arriba se enciende cuando la puerta está cerrando. Se ve también en el modo Control y en la mezcla. Se puede quitar en Ajustes → Compresión y puerta. Según la mesa:
-  - **X32 / M32:** compresor y puerta, del mismo bloque de medidores que ya se pide (`/meters/1`).
+  - **X32 / M32:** compresor y puerta, del mismo bloque de medidores que ya se pide (`/meters/1`). Compresor verificado con una M32 (tono fijo, umbral −40 y ratio 4: 11,5–11,8 dB frente a 12,1 en teoría).
   - **Yamaha:** al conectar, la app pide a la mesa su lista de medidores (`mtrinfo`) y usa los de reducción de ganancia de los canales de entrada. **Sin verificar con una mesa real:** la lista se ve con `tools/volcar-parametros.js` (al final del archivo).
   - **DiGiCo:** solo el compresor (`Dynamics/GR_meter_1`; la puerta no anuncia medidor propio). Verificado con una SD7 Quantum; solo se enseña con el compresor activado.
   - **XR / MR:** todavía no.
@@ -106,7 +106,7 @@ La app está en español, inglés, chino y ruso. Cada móvil usa por defecto el 
 | `yamaha` | TF1/3/5, TF-Rack, DM3, DM7, CL1/3/5, QL1/5, Rivage PM | TCP 49280, hay que dar la IP | Protocolo oficial de Yamaha, detalles de la comunidad |
 | `digico` | SD, Quantum, S21/S31 | UDP, hay que dar la IP | **Experimental** |
 
-**Estado de las pruebas:** el driver de Yamaha está verificado con una mesa real (DM7 Compact, firmware V1.73): medidores, faders, ON, ganancias, links y parejas estéreo. Los demás solo se han probado con emuladores. Para comprobar el reparto de canales: Ajustes → "Mostrar valores en bruto", mete señal en un canal concreto y mira qué índice se mueve.
+**Estado de las pruebas:** el driver de Yamaha está verificado con una mesa real (DM7 Compact, firmware V1.73): medidores, faders, ON, ganancias, links y parejas estéreo. El de X32/M32 está verificado con una Midas M32 (firmware 4.13): medidores, nombres, faders, MUTE, ganancias, DCA, parejas estéreo y compresor. El de DiGiCo, con una SD7 Quantum. Los demás (XR/MR) solo se han probado con emuladores. Para comprobar el reparto de canales: Ajustes → "Mostrar valores en bruto", mete señal en un canal concreto y mira qué índice se mueve.
 
 ### Behringer / Midas
 
@@ -132,7 +132,7 @@ En el modo Control aparece una capa más, **DCA** (Yamaha y Midas) o **VCA** (Di
 
 ### Control de la mesa (Yamaha y Midas M32 / Behringer X32)
 
-**Midas M32 y Behringer X32:** fader, ON y ganancia del previo de los 32 canales, los 16 buses, las 6 matrices y el Main (Stereo). La app lee el estado de la mesa al conectar y se entera de los cambios que se hacen en ella; los canales enlazados como pareja estéreo se mueven juntos. La ganancia es la del previo (de −12 a +60 dB, en pasos de 1 dB) que usa cada canal según su fuente y el enrutado de entradas; en los canales cuya fuente no tiene previo en la mesa (USB, tarjeta) no aparece. Las MR12 / MR18 (X-Air) siguen siendo solo de medición.
+**Midas M32 y Behringer X32:** fader, ON y ganancia del previo de los 32 canales, los 16 buses, las 6 matrices y el Main (Stereo). La app lee el estado de la mesa al conectar y se entera de los cambios que se hacen en ella; los canales enlazados como pareja estéreo se mueven juntos. La ganancia es la del previo (de −12 a +60 dB, en pasos de 0,5 dB) que usa cada canal según su fuente y el enrutado de entradas; en los canales cuya fuente no tiene previo en la mesa (USB, tarjeta) no aparece. Las MR12 / MR18 (X-Air) siguen siendo solo de medición.
 
 Los mapas de direcciones vienen de la documentación no oficial del protocolo, y no se han podido probar con una consola real. **Antes de usarlo en un directo**, con el sistema bajado: compara la ganancia que muestra la app con la de la mesa en varios canales (si no coinciden, el mapa de previos no es el de tu mesa: no muevas la ganancia); mueve un fader y un ON y comprueba que cambian en la mesa; y mueve uno en la mesa y comprueba que cambia en la app.
 

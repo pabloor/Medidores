@@ -1,5 +1,5 @@
 // Control de una Behringer X32 / Midas M32 por OSC: fader, ON y ganancia del previo de canales, buses, matrices y Main.
-// Los mapas salen de la documentación no oficial del protocolo (Patrick-Gilles Maillot); compruébalos con tu mesa.
+// Los mapas salen de la documentación no oficial del protocolo (Patrick-Gilles Maillot). Verificado con una Midas M32 (firmware 4.13).
 //   Fader   /ch/01/mix/fader   float 0..1 (0.75 = 0 dB, 1 = +10 dB, 0 = -inf)
 //   ON      /ch/01/mix/on      int 0/1
 //   Previo  /headamp/000/gain  float 0..1 = -12..+60 dB (el previo que usa cada canal depende de su fuente y del enrutado)

@@ -31,6 +31,9 @@ const portFree = (port) => new Promise((resolve) => {
   s.listen(port, '0.0.0.0');
 });
 async function pickPort(preferred) {
+  // Al reiniciar tras una actualización, la copia anterior puede tardar un momento en soltar el puerto: se espera hasta 3 s,
+  // porque si la app cambiara de puerto dejarían de valer los enlaces y los QR que ya tienen los móviles.
+  for (let k = 0; k < 12; k++) { if (await portFree(preferred)) return preferred; await new Promise((r) => setTimeout(r, 250)); }
   for (let p = preferred; p < preferred + 20; p++) if (await portFree(p)) return p;
   throw new Error('No hay ningún puerto libre cerca del ' + preferred);
 }

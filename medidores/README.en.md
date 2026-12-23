@@ -72,7 +72,7 @@ These two features are shared with the stage version (read-only). This app acts 
 ## Compression, musician mixes, wireless, alerts, scenes, profiles and MIDI surface
 
 - **Compression and gate:** on the input meters, an orange bar comes down from the top along the right edge showing compressor gain reduction, and a dot at the top lights up when the gate is closing. Also shown in Control mode and in the mix. It can be turned off in Settings → Compression and gate. By console:
-  - **X32 / M32:** compressor and gate, from the meter block already requested (`/meters/1`).
+  - **X32 / M32:** compressor and gate, from the meter block already requested (`/meters/1`). Compressor verified on an M32 (steady tone, threshold −40, ratio 4: 11.5–11.8 dB against 12.1 in theory).
   - **Yamaha:** on connecting, the app asks the console for its meter list (`mtrinfo`) and uses the input channel gain reduction meters. **Not verified on a real console:** see the list with `tools/volcar-parametros.js` (at the end of the file).
   - **DiGiCo:** compressor only (`Dynamics/GR_meter_1`; the gate does not advertise its own meter). Verified on an SD7 Quantum; it is only shown while the compressor is on.
   - **XR / MR:** not yet.
@@ -97,7 +97,7 @@ The app is available in Spanish, English, Chinese and Russian. Each phone uses t
 | `yamaha` | TF1/3/5, TF-Rack, DM3, DM7, CL1/3/5, QL1/5, Rivage PM | TCP 49280, IP required | Official Yamaha protocol, community details |
 | `digico` | SD, Quantum, S21/S31 | UDP, IP required | **Experimental** |
 
-**Test status:** the Yamaha driver is verified on a real console (DM7 Compact, firmware V1.73): meters, faders, ON, gains, links and stereo pairs. The others have only been tested with emulators. To check the channel map: Settings → "Show raw values", send signal into a specific channel and see which index moves.
+**Test status:** the Yamaha driver is verified on a real console (DM7 Compact, firmware V1.73): meters, faders, ON, gains, links and stereo pairs. The X32/M32 driver is verified on a Midas M32 (firmware 4.13): meters, names, faders, MUTE, gains, DCAs, stereo pairs and compressor. The DiGiCo one, on an SD7 Quantum. The others (XR/MR) have only been tested with emulators. To check the channel map: Settings → "Show raw values", send signal into a specific channel and see which index moves.
 
 ### Behringer / Midas
 
