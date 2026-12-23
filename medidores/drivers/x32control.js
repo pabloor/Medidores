@@ -90,7 +90,7 @@ class X32Control {
   encode() {
     const map = (arr) => arr.map((c) => ({ fader: c.fader, on: c.on, gain: c.gain, link: 0, stereo: c.stereo, pair: c.pair }));
     return {
-      caps: { gain: { min: GAIN_MIN, max: GAIN_MAX, step: GAIN_STEP }, faderMax: 10, mainNames: ['Stereo'], vcaName: 'DCA' },
+      caps: { gain: { min: GAIN_MIN, max: GAIN_MAX, step: GAIN_STEP }, faderMax: 10, mainNames: ['Stereo'], vcaName: 'DCA', muteButton: true },
       ch: map(this.cs.ch), main: map(this.cs.main), bus: map(this.cs.bus), mtx: map(this.cs.mtx),
       vca: this.cs.vca.map((c, i) => ({ fader: c.fader, on: c.on, gain: null, link: 0, stereo: false, pair: -1, num: `D${i + 1}`, name: this.vcaNames[i + 1] || '' })),
     };

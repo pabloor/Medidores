@@ -138,7 +138,7 @@ Los mapas de direcciones vienen de la documentación no oficial del protocolo, y
 
 **Yamaha:**
 
-Con una Yamaha conectada aparece arriba el selector **Medidores / Control**. En Control, cada canal tiene su medidor, la ganancia del previo, el botón ON y el fader hacia el Stereo, con una escala en dB junto al fader (de +10 a −∞, con el 0 destacado) y su valor exacto debajo. Si el fader es bajo, la escala muestra solo las marcas que caben. A la derecha quedan fijos los faders del Stereo: A y B en la DM7, uno solo en las demás.
+Con una Yamaha conectada aparece arriba el selector **Medidores / Control**. En Control, cada canal tiene su medidor, la ganancia del previo, el botón ON (en X32/M32 y DiGiCo, MUTE: encendido = cortado, como en la mesa) y el fader hacia el Stereo, con una escala en dB junto al fader (de +10 a −∞, con el 0 destacado) y su valor exacto debajo. Si el fader es bajo, la escala muestra solo las marcas que caben. A la derecha quedan fijos los faders del Stereo: A y B en la DM7, uno solo en las demás.
 
 **Capas:** abajo, en el modo Control, eliges qué ver:
 

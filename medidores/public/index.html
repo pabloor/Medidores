@@ -2034,7 +2034,7 @@
     const p = fpos(d.fader);
     cs.cap.style.transform = `translateY(${(1 - p) * cs.track.clientHeight}px)`;
     cs.val.textContent = fmtDb(d.fader);
-    // DiGiCo: botón MUTE (encendido = silenciado), como en la mesa; las demás, ON (encendido = abierto)
+    // DiGiCo, X32 y M32: botón MUTE (encendido = silenciado), como en la mesa; las demás, ON (encendido = abierto)
     const muteBtn = !!(ctrl.caps && ctrl.caps.muteButton); // también en los envíos de la mezcla
     if (midi.out) midiRefresh();
     cs.on.classList.toggle('mute', muteBtn);

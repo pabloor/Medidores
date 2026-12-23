@@ -115,7 +115,7 @@ The console IP is shown on its network settings screen. The driver asks for the 
 
 ### Console control (Yamaha only)
 
-With a Yamaha console connected, the **Meters / Control** selector appears at the top. In Control, each channel has its meter, preamp gain, ON button and fader to the Stereo bus, with a dB scale next to the fader (from +10 to −∞, with 0 highlighted) and its exact value below. If the fader is short, the scale only shows the marks that fit. The Stereo faders stay pinned on the right: A and B on the DM7, a single one on the others.
+With a Yamaha console connected, the **Meters / Control** selector appears at the top. In Control, each channel has its meter, preamp gain, ON button (on X32/M32 and DiGiCo, MUTE: lit = cut, as on the console) and fader to the Stereo bus, with a dB scale next to the fader (from +10 to −∞, with 0 highlighted) and its exact value below. If the fader is short, the scale only shows the marks that fit. The Stereo faders stay pinned on the right: A and B on the DM7, a single one on the others.
 
 **Layers:** at the bottom, in Control mode, choose what to show:
 
