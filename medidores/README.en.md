@@ -72,7 +72,7 @@ These two features are shared with the stage version (read-only). This app acts 
 ## Compression, musician mixes, wireless, alerts, scenes, profiles and MIDI surface
 
 - **Compression and gate:** on the input meters, an orange bar comes down from the top along the right edge showing compressor gain reduction, and a dot at the top lights up when the gate is closing. Also shown in Control mode and in the mix. It can be turned off in Settings → Compression and gate. By console:
-  - **X32 / M32:** compressor and gate, from the meter block already requested (`/meters/1`). Compressor verified on an M32 (steady tone, threshold −40, ratio 4: 11.5–11.8 dB against 12.1 in theory).
+  - **X32 / M32:** compressor and gate, from the meter block already requested (`/meters/1`). Compressor verified on an M32 (steady tone, threshold −40, ratio 4: 11.5–11.8 dB against 12.1 in theory), and so is the gate (range 16: 16 dB).
   - **Yamaha:** on connecting, the app asks the console for its meter list (`mtrinfo`) and uses the input channel gain reduction meters. **Not verified on a real console:** see the list with `tools/volcar-parametros.js` (at the end of the file).
   - **DiGiCo:** compressor only (`Dynamics/GR_meter_1`; the gate does not advertise its own meter). Verified on an SD7 Quantum; it is only shown while the compressor is on.
   - **XR / MR:** not yet.

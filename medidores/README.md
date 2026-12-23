@@ -81,7 +81,7 @@ Estas dos funciones se comparten con la versión de escenario (solo lectura). Es
 ## Compresión, mezclas de músicos, inalámbricos, avisos, escenas, perfiles y superficie MIDI
 
 - **Compresión y puerta:** en los medidores de las entradas, una barra naranja baja desde arriba por el borde derecho con lo que reduce el compresor, y un punto arriba se enciende cuando la puerta está cerrando. Se ve también en el modo Control y en la mezcla. Se puede quitar en Ajustes → Compresión y puerta. Según la mesa:
-  - **X32 / M32:** compresor y puerta, del mismo bloque de medidores que ya se pide (`/meters/1`). Compresor verificado con una M32 (tono fijo, umbral −40 y ratio 4: 11,5–11,8 dB frente a 12,1 en teoría).
+  - **X32 / M32:** compresor y puerta, del mismo bloque de medidores que ya se pide (`/meters/1`). Compresor verificado con una M32 (tono fijo, umbral −40 y ratio 4: 11,5–11,8 dB frente a 12,1 en teoría), y la puerta también (rango 16: 16 dB).
   - **Yamaha:** al conectar, la app pide a la mesa su lista de medidores (`mtrinfo`) y usa los de reducción de ganancia de los canales de entrada. **Sin verificar con una mesa real:** la lista se ve con `tools/volcar-parametros.js` (al final del archivo).
   - **DiGiCo:** solo el compresor (`Dynamics/GR_meter_1`; la puerta no anuncia medidor propio). Verificado con una SD7 Quantum; solo se enseña con el compresor activado.
   - **XR / MR:** todavía no.
