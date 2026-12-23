@@ -28,12 +28,14 @@ const fl = (v) => ({ f: v });
 function defaultValue(addr) {
   let m;
   if (/\/mix\/fader$/.test(addr) || /^\/dca\/\d\/fader$/.test(addr)) return fl(0.75);
+  if ((m = /^\/ch\/(\d\d)\/mix\/\d\d\/level$/.exec(addr))) return fl(Number(m[1]) % 3 === 0 ? 0 : 0.5); // envíos a los buses
+  if (/^\/ch\/\d\d\/mix\/\d\d\/on$/.test(addr)) return 1;
   if (/\/mix\/on$/.test(addr) || /^\/dca\/\d\/on$/.test(addr)) return 1;
   if ((m = /^\/ch\/(\d\d)\/config\/source$/.exec(addr))) return Number(m[1]);
   // ROUTE0=4: el bloque de entradas 1-8 llega por AES50-A (A1-8), como con una caja de escenario
   if ((m = /^\/config\/routing\/IN\/(\d+)-/.exec(addr))) return m[1] === '1' && process.env.ROUTE0 ? Number(process.env.ROUTE0) : (Number(m[1]) - 1) / 8;
   if ((m = /^\/headamp\/(\d{3})\/gain$/.exec(addr))) return fl((20 + (Number(m[1]) % 10) + 12) / 72);
-  if ((m = /^\/config\/(ch|bus|mtx)link\/(\d+)-/.exec(addr))) return m[1] === 'ch' && m[2] === '1' ? 1 : 0; // canales 1-2 enlazados
+  if ((m = /^\/config\/(ch|bus|mtx)link\/(\d+)-/.exec(addr))) return (m[1] === 'ch' && m[2] === '1') || (m[1] === 'bus' && m[2] === '9') ? 1 : 0; // canales 1-2 y buses 9-10 enlazados
 }
 const argOf = (v) => (v && typeof v === 'object' ? osc.float(v.f) : v);
 const notify = (addr, v, exceptKey) => {
@@ -56,7 +58,7 @@ sock.on('message', (buf, r) => {
       const v = state.has(m.address) ? state.get(m.address) : defaultValue(m.address);
       if (v !== undefined) reply(m.address, [argOf(v)]);
     } else {
-      const v = typeof m.args[0] === 'number' && m.address.match(/(fader|gain)$/) ? fl(m.args[0]) : m.args[0];
+      const v = typeof m.args[0] === 'number' && m.address.match(/(fader|gain|level)$/) ? fl(m.args[0]) : m.args[0];
       state.set(m.address, v);
       console.log(`[set] ${m.address} = ${typeof v === 'object' ? v.f.toFixed(4) : v}`);
       notify(m.address, v, `${r.address}:${r.port}`);

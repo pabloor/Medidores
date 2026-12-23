@@ -3,6 +3,7 @@
 //   Fader   /ch/01/mix/fader   float 0..1 (0.75 = 0 dB, 1 = +10 dB, 0 = -inf)
 //   ON      /ch/01/mix/on      int 0/1
 //   Previo  /headamp/000/gain  float 0..1 = -12..+60 dB (el previo que usa cada canal depende de su fuente y del enrutado)
+//   Envíos  /ch/01/mix/05/level  float 0..1 (misma curva que el fader, 161 pasos) y /ch/01/mix/05/on int 0/1 (del canal al bus)
 //   Cambios de la mesa: se reciben mientras se renueve /xremote cada < 10 s.
 const osc = require('./osc');
 
@@ -13,6 +14,8 @@ const pad3 = (n) => String(n).padStart(3, '0');
 const faderToDb = (f) => (f >= 0.5 ? f * 40 - 30 : f >= 0.25 ? f * 80 - 50 : f >= 0.0625 ? f * 160 - 70 : f * 480 - 90);
 const dbToFader = (db) => (db <= -90 ? 0 : db >= 10 ? 1 : db >= -10 ? (db + 30) / 40 : db >= -30 ? (db + 50) / 80 : db >= -60 ? (db + 70) / 160 : (db + 90) / 480);
 const quant = (f) => Math.round(f * 1023) / 1023;               // el fader de la X32 tiene 1024 pasos
+const quantSend = (f) => Math.round(f * 160) / 160;             // los envíos tienen 161 pasos
+const sendAddr = (i, bus, key) => `/ch/${pad2(i + 1)}/mix/${pad2(bus + 1)}/${key}`;
 const toDbOut = (f) => (f <= 0 ? -Infinity : Math.round(faderToDb(f) * 10) / 10);
 
 const GAIN_MIN = -12, GAIN_MAX = 60, GAIN_STEP = 0.5; // el previo de la X32/M32 va de 0,5 en 0,5 dB
@@ -48,6 +51,7 @@ class X32Control {
     const mk = (n) => Array.from({ length: n }, () => ({ fader: null, on: null, gain: null, link: 0, stereo: false, pair: -1 }));
     this.cs = { ch: mk(32), bus: mk(16), mtx: mk(6), main: mk(1), vca: mk(8) };
     this.vcaNames = {};
+    this.sends = [];                       // envíos: sends[bus][canal] = { level, on } (se piden al abrir una mezcla)
     this.src = Array(32).fill(null);       // fuente de cada canal
     this.route = [null, null, null, null]; // enrutado de las entradas 1-8, 9-16…
     this.hamp = {};                        // headamp -> dB
@@ -85,17 +89,54 @@ class X32Control {
 
   ask(addr) { this.queue.push(addr); }
 
-  stop() { this.timers.forEach((t) => { clearInterval(t); clearTimeout(t); }); clearTimeout(this.flushTimer); clearTimeout(this.vcaNameTimer); }
+  stop() { this.timers.forEach((t) => { clearInterval(t); clearTimeout(t); }); clearTimeout(this.flushTimer); clearTimeout(this.vcaNameTimer); clearTimeout(this.sendRetry); }
 
   encode() {
     const map = (arr) => arr.map((c) => ({ fader: c.fader, on: c.on, gain: c.gain, link: 0, stereo: c.stereo, pair: c.pair }));
     return {
-      caps: { gain: { min: GAIN_MIN, max: GAIN_MAX, step: GAIN_STEP }, faderMax: 10, mainNames: ['Stereo'], vcaName: 'DCA', muteButton: true },
+      caps: { gain: { min: GAIN_MIN, max: GAIN_MAX, step: GAIN_STEP }, faderMax: 10, mainNames: ['Stereo'], vcaName: 'DCA', muteButton: true, sends: true, sendBuses: GROUPS.bus.n },
       ch: map(this.cs.ch), main: map(this.cs.main), bus: map(this.cs.bus), mtx: map(this.cs.mtx),
       vca: this.cs.vca.map((c, i) => ({ fader: c.fader, on: c.on, gain: null, link: 0, stereo: false, pair: -1, num: `D${i + 1}`, name: this.vcaNames[i + 1] || '' })),
     };
   }
   publish() { this.ready = true; this.d.emit('control', this.encode()); }
+
+  // ---- Envíos de los canales a un bus (mezcla de monitores)
+  sendRow(bus) { return (this.sends[bus] = this.sends[bus] || Array.from({ length: GROUPS.ch.n }, () => ({ level: null, on: null }))); }
+  sendsOf(bus) { return bus >= 0 && bus < GROUPS.bus.n ? this.sendRow(bus).map((s) => ({ ...s })) : null; }
+  watchSends(bus) {
+    if (!(bus >= 0 && bus < GROUPS.bus.n)) return;
+    for (let i = 0; i < GROUPS.ch.n; i++) { this.ask(sendAddr(i, bus, 'level')); this.ask(sendAddr(i, bus, 'on')); }
+    clearTimeout(this.sendRetry); // UDP: se repiten las lecturas que se hayan perdido
+    let left = 4;
+    const again = () => {
+      this.sends.forEach((row, b) => row && row.forEach((s, i) => { for (const k of ['level', 'on']) if (s[k] == null) this.ask(sendAddr(i, b, k)); }));
+      if (--left > 0) this.sendRetry = setTimeout(again, 1000);
+    };
+    this.sendRetry = setTimeout(again, 1000);
+  }
+  setSendVal(bus, i, key, v) {
+    const s = this.sendRow(bus)[i];
+    if (!s || s[key] === v) return;
+    s[key] = v;
+    this.d.emit('send', { bus, i, key, value: v });
+  }
+  setSend(bus, i, key, value) {
+    if (!this.ready || !this.cs.bus[bus] || !this.cs.ch[i]) return undefined;
+    let arg, out;
+    if (key === 'level') {
+      const f = quantSend(dbToFader(value === -Infinity || value == null ? -90 : Number(value)));
+      arg = osc.float(f); out = toDbOut(f);
+    } else if (key === 'on') { arg = value ? 1 : 0; out = !!value; } else return undefined;
+    this.sendRow(bus)[i][key] = out;
+    // Las parejas estéreo (de canales y de buses) llevan el mismo envío, como en la mesa.
+    const cp = this.cs.ch[i].pair, bp = this.cs.bus[bus].pair;
+    for (const b of bp >= 0 ? [bus, bp] : [bus]) for (const j of cp >= 0 ? [i, cp] : [i]) {
+      this.queueSet(sendAddr(j, b, key), arg);
+      if (b !== bus || j !== i) this.setSendVal(b, j, key, out);
+    }
+    return out;
+  }
 
   setVal(g, i, key, v) {
     const c = this.cs[g][i];
@@ -131,6 +172,7 @@ class X32Control {
     for (let i = 0; i < 32; i++) if (this.src[i] == null) this.ask(`${GROUPS.ch.path(i)}/config/source`);
     for (let b = 0; b < 4; b++) if (this.route[b] == null) this.ask(ROUTE_PATH(b));
     for (const [h, v] of Object.entries(this.hamp)) if (v == null) this.ask(`/headamp/${pad3(Number(h))}/gain`);
+    for (const g of ['ch', 'bus', 'mtx']) for (let k = 0; k < GROUPS[g].n / 2; k++) if (!this.linkState || this.linkState[g][k] == null) this.ask(LINK_PATH[g](k));
   }
 
   // Texto para ver qué contesta la mesa (se abre desde la app en /diagnostico).
@@ -157,6 +199,11 @@ class X32Control {
       if (!this.cs[g] || !this.cs[g][i] || typeof v !== 'number') return true;
       this.rx[key]++;
       this.setVal(g, i, key, key === 'fader' ? toDbOut(v) : v === 1);
+      return true;
+    }
+    if ((r = /^\/ch\/(\d\d)\/mix\/(\d\d)\/(level|on)$/.exec(m.address))) {
+      const i = Number(r[1]) - 1, bus = Number(r[2]) - 1;
+      if (typeof v === 'number' && this.cs.ch[i] && this.cs.bus[bus]) this.setSendVal(bus, i, r[3], r[3] === 'level' ? toDbOut(v) : v === 1);
       return true;
     }
     if ((r = /^\/dca\/([1-8])\/(fader|on)$/.exec(m.address))) {

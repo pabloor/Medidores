@@ -226,6 +226,11 @@ class Behringer extends EventEmitter {
     return this.control ? this.control.set(g, i, key, value) : undefined;
   }
 
+  // Envíos a los buses (mezcla por músico): solo X32 / M32
+  sendsOf(bus) { return this.control ? this.control.sendsOf(bus) : null; }
+  watchSends(bus) { if (this.control) this.control.watchSends(bus); }
+  setSend(bus, i, key, value) { return this.control ? this.control.setSend(bus, i, key, value) : undefined; }
+
   stop() {
     if (this.control) this.control.stop();
     clearInterval(this.discoverTimer);
